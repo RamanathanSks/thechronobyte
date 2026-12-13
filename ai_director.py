@@ -7,23 +7,32 @@ without repetitive bot templates or fabricated facts.
 
 from __future__ import annotations
 
+import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import json
 import logging
 import os
 import re
+import threading
 import time
 from typing import Any
+from urllib.parse import quote
 
+from PIL import Image, ImageStat
 import requests
 
 LOGGER = logging.getLogger(__name__)
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 DEFAULT_GEMINI_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite")
+DEFAULT_GEMINI_IMAGE_MODELS = ("gemini-2.5-flash-image", "gemini-2.0-flash-preview-image-generation")
+POLLINATIONS_IMAGE_BASE = "https://image.pollinations.ai/prompt"
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_GROQ_MODELS = ("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
 AI_HTTP_TIMEOUT = (10, 45)
+AI_IMAGE_HTTP_TIMEOUT = (10, 38)
 
 VIRAL_STYLES = (
     "pubity_flash",       # Full-bleed vivid photo + bold condensed headline w/ electric inline highlight
@@ -63,12 +72,13 @@ _STAT_RE = re.compile(
     re.I,
 )
 _HIGHLIGHT_ENTITY_RE = re.compile(
-    r"\b(?:iPhone\s*\d+(?:\s*(?:Pro|Max|Air|Ultra|Plus))?|Galaxy\s*(?:S|Z\s*Fold|Z\s*Flip|Tab)\s*\d*\s*(?:Ultra|FE|Plus)?|"
-    r"Pixel\s*\d+(?:\s*(?:Pro|Fold|a))?|PlayStation\s*\d?|PS[456]|Xbox(?:\s+Series\s+[XS])?|"
+    r"\b(?:iPhone\s*\d+(?:\s*(?:Pro|Max|Air|Ultra|Plus))?|Apple\s+Watch(?:\s+Ultra\s*\d*|\s+Series\s*\d*)?|"
+    r"Galaxy\s*(?:Watch|Ring|Buds|S|Z\s*Fold|Z\s*Flip|Tab)\s*\d*\s*(?:Ultra|FE|Plus|Classic)?|"
+    r"Pixel\s*(?:Watch\s*\d*|\d+(?:\s*(?:Pro|Fold|a))?)|PlayStation\s*\d?|PS[456]|Xbox(?:\s+Series\s+[XS])?|"
     r"Nintendo\s+Switch\s*\d?|Steam\s+Deck|GTA\s*(?:VI|6)|RTX\s*\d{4}(?:\s*(?:Ti|Super))?|"
     r"Ryzen\s*\d+|Snapdragon\s*\d+(?:\s*Elite|\s*Gen\s*\d)?|ChatGPT|GPT-\d\w*|Claude\s*\d*(?:\.\d)?|"
     r"Gemini\s*\d*(?:\.\d)?|iOS\s*\d+|Android\s*\d+|Starship|Artemis|Blackwell|Rubin|"
-    r"Instagram(?:\s+for\s+TV)?|WhatsApp|Threads|Apple|NVIDIA|OpenAI|Google|Meta|Sony|Microsoft|Samsung|AMD|Intel)\b",
+    r"Instagram(?:\s+for\s+TV)?|WhatsApp|Threads|Apple|NVIDIA|OpenAI|Google|Meta|Sony|Microsoft|Samsung|AMD|Intel)(?:['’]s)?\b",
     re.I,
 )
 
@@ -244,6 +254,31 @@ def _collect_clean_facts(topic: dict) -> list[str]:
     return facts
 
 
+_CAMERA_ANGLES = (
+    "dramatic wide editorial studio product hero shot, crisp rim lighting, shallow depth of field, 35mm lens",
+    "85mm macro close-up detail photograph focusing on hardware engineering texture and optical glass reflections",
+    "minimalist overhead flat-lay composition on dark brushed anodized aluminum desk, moody studio spotlight",
+    "cinematic real-world environment shot with natural neon bokeh reflections in dark modern workspace",
+    "moody atmospheric silhouette and dramatic edge lighting at dusk, high-contrast editorial magazine aesthetic",
+)
+
+
+def build_relatable_image_prompt(topic: dict, slide_focus: str, variant_idx: int = 0) -> str:
+    """Build a concrete, story-relatable photographic AI prompt with a distinct camera angle per slide."""
+    headline = _clean_line(topic.get("text", "")).replace("==", "")
+    focus = _clean_line(slide_focus).replace("==", "")
+    entities = [m.group(0).strip() for m in _HIGHLIGHT_ENTITY_RE.finditer(f"{headline} {focus}")]
+    dedup_entities = list(dict.fromkeys(entities))[:3]
+    subject_hint = ", ".join(dedup_entities) if dedup_entities else str(topic.get("topic_tag") or topic.get("source") or "modern technology")
+    angle = _CAMERA_ANGLES[variant_idx % len(_CAMERA_ANGLES)]
+    beat = _shorten_clean(focus or headline, 110).rstrip("….")
+    return (
+        f"Photorealistic editorial tech photograph representing {subject_hint}: {beat}. "
+        f"{angle}, sharp focus, rich authentic materials, dark moody aesthetic, "
+        "zero text, no words, no letters, no logos, no watermark."
+    )
+
+
 def build_local_storyboard(topic: dict, source_images_count: int = 0) -> dict[str, Any]:
     """Build a fresh, zero-boilerplate viral IG storyboard locally (used offline or as AI fallback)."""
     seed = _story_seed(topic)
@@ -259,8 +294,8 @@ def build_local_storyboard(topic: dict, source_images_count: int = 0) -> dict[st
     else:
         kicker = raw_tag[:22]
 
-    headline = _auto_highlight_headline(_shorten_clean(topic.get("text", ""), 92))
-    subline = _shorten_clean(facts[0], 95) if (facts and style in {"verge_magazine", "cyber_bento", "swiss_brutalist"}) else ""
+    headline = _auto_highlight_headline(_shorten_clean(topic.get("text", ""), 96))
+    subline = facts[0] if (facts and len(facts[0]) <= 105 and style in {"verge_magazine", "cyber_bento", "swiss_brutalist"}) else ""
 
     slides: list[dict[str, Any]] = []
     used_facts = 0
@@ -277,12 +312,12 @@ def build_local_storyboard(topic: dict, source_images_count: int = 0) -> dict[st
 
     # Slide 2: Secondary photo feature OR Big Stat OR Bento Grid.
     if source_images_count >= 2 and facts:
-        f_lead = _shorten_clean(facts[0], 145)
-        f_second = _shorten_clean(facts[1], 145) if len(facts) > 1 else ""
+        f_lead = _shorten_clean(facts[0], 210)
+        f_second = _shorten_clean(facts[1], 210) if len(facts) > 1 else ""
         slides.append({
             "layout": "photo_caption",
             "kicker": "UNCONFIRMED LEAK" if is_rumor else "WHAT CHANGED",
-            "headline": _auto_highlight_headline(_shorten_clean(facts[0], 78)) if len(facts[0]) <= 78 else "",
+            "headline": _auto_highlight_headline(facts[0]) if len(facts[0]) <= 78 else "",
             "body": f_second if (len(facts[0]) <= 78 and f_second) else f_lead,
         })
         used_facts = min(len(facts), 2 if (len(facts[0]) <= 78 and f_second) else 1)
@@ -323,11 +358,13 @@ def build_local_storyboard(topic: dict, source_images_count: int = 0) -> dict[st
     rem = [f for f in facts[used_facts:] if not (stat_hit and f == stat_hit[1])]
     if rem:
         if source_images_count >= 3:
+            r_lead = _shorten_clean(rem[0], 210)
+            r_second = _shorten_clean(rem[1], 210) if len(rem) > 1 else ""
             slides.append({
                 "layout": "photo_caption",
                 "kicker": "CLOSER LOOK",
-                "headline": _auto_highlight_headline(_shorten_clean(rem[0], 66)),
-                "body": _shorten_clean(rem[1], 135) if len(rem) > 1 else _shorten_clean(rem[0], 140),
+                "headline": _auto_highlight_headline(rem[0]) if len(rem[0]) <= 78 else "",
+                "body": r_second if (len(rem[0]) <= 78 and r_second) else r_lead,
             })
         elif len(rem) >= 2 and (not slides or slides[-1]["layout"] != "bento_facts"):
             tile_labels = ("ROLLOUT", "WHY IT MATTERS", "WATCH FOR")
@@ -350,10 +387,18 @@ def build_local_storyboard(topic: dict, source_images_count: int = 0) -> dict[st
 
     q_pool = _LOCAL_CLOSER_QUESTIONS.get(cat_key, _LOCAL_CLOSER_QUESTIONS["default"])
     question = q_pool[seed % len(q_pool)]
+    trimmed_slides = slides[:3]
+    for s_idx, s_item in enumerate(trimmed_slides, start=1):
+        focus_text = s_item.get("headline") or s_item.get("body") or " ".join(
+            t.get("value", "") for t in (s_item.get("tiles") or [])[:2]
+        )
+        s_item["image_prompt"] = build_relatable_image_prompt(topic, focus_text, variant_idx=s_idx)
+
     closer = {
         "eyebrow": "RUMOR CHECK" if is_rumor else _LOCAL_EYEBROWS[seed % len(_LOCAL_EYEBROWS)],
         "question": question,
         "subtext": f"Unconfirmed report via {source}" if is_rumor else f"via {source}",
+        "image_prompt": build_relatable_image_prompt(topic, f"{topic.get('text', '')} {question}", variant_idx=4),
     }
 
     return {
@@ -363,8 +408,9 @@ def build_local_storyboard(topic: dict, source_images_count: int = 0) -> dict[st
             "kicker": kicker,
             "headline": headline,
             "subline": subline,
+            "image_prompt": build_relatable_image_prompt(topic, topic.get("text", ""), variant_idx=0),
         },
-        "slides": slides[:3],
+        "slides": trimmed_slides,
         "closer": closer,
         "ig_caption": None,
         "threads_posts": None,
@@ -389,6 +435,15 @@ def _extract_json_object(raw: str) -> dict[str, Any]:
 def _contains_banned_cliche(text: str) -> bool:
     low = text.lower()
     return any(phrase in low for phrase in _BANNED_CLICHES)
+
+
+def _sanitize_image_prompt(raw_prompt: Any, topic: dict, focus_text: str, variant_idx: int) -> str:
+    cleaned = _clean_line(str(raw_prompt or ""))
+    if len(cleaned) < 20 or _URL_RE.search(cleaned):
+        return build_relatable_image_prompt(topic, focus_text, variant_idx=variant_idx)
+    if "no text" not in cleaned.lower() and "zero text" not in cleaned.lower():
+        cleaned = f"{cleaned.rstrip('. ')}. Photorealistic editorial photography, zero text, no words, no watermark."
+    return cleaned[:340]
 
 
 def _validate_and_normalize_direction(
@@ -422,9 +477,10 @@ def _validate_and_normalize_direction(
         subline = ""
     else:
         subline = _shorten_clean(subline, 95)
+    cover_img_prompt = _sanitize_image_prompt(raw_cover.get("image_prompt"), topic, headline, variant_idx=0)
 
     valid_slides: list[dict[str, Any]] = []
-    for item in (raw.get("slides") if isinstance(raw.get("slides"), list) else [])[:3]:
+    for s_idx, item in enumerate((raw.get("slides") if isinstance(raw.get("slides"), list) else [])[:3], start=1):
         if not isinstance(item, dict):
             continue
         layout = str(item.get("layout") or "bold_statement").strip().lower()
@@ -477,6 +533,8 @@ def _validate_and_normalize_direction(
                 slide_obj["layout"] = "bold_statement"
 
         if slide_obj["headline"] or slide_obj["body"] or slide_obj.get("tiles") or slide_obj.get("stat"):
+            focus = slide_obj["headline"] or slide_obj["body"] or s_kicker
+            slide_obj["image_prompt"] = _sanitize_image_prompt(item.get("image_prompt"), topic, focus, variant_idx=s_idx)
             valid_slides.append(slide_obj)
 
     if not valid_slides:
@@ -542,12 +600,14 @@ def _validate_and_normalize_direction(
                     cleaned_parts[0] = prefixed
             threads_posts = cleaned_parts
 
+    closer_img_prompt = _sanitize_image_prompt(raw_closer.get("image_prompt"), topic, c_question, variant_idx=4)
+
     return {
         "provider": str(raw.get("_provider") or "ai"),
         "style": style,
-        "cover": {"kicker": kicker, "headline": headline, "subline": subline},
+        "cover": {"kicker": kicker, "headline": headline, "subline": subline, "image_prompt": cover_img_prompt},
         "slides": valid_slides,
-        "closer": {"eyebrow": c_eyebrow, "question": c_question, "subtext": c_subtext},
+        "closer": {"eyebrow": c_eyebrow, "question": c_question, "subtext": c_subtext, "image_prompt": closer_img_prompt},
         "ig_caption": ig_caption,
         "threads_posts": threads_posts,
     }
@@ -579,19 +639,24 @@ def _build_director_prompts(topic: dict, source_images_count: int, suggested_sty
         "(12-28 words max per slide). Use 'big_stat' ONLY if a real number/price/metric appears in the article. "
         "Use 'photo_caption' when extra photos exist.\n"
         "6. HUMAN VOICE: Vary your Instagram caption and Threads style every post — crisp, witty, sharp, conversational. "
-        "NO URLs, NO domain names, NO hashtags (#), NO @mentions, NO Markdown (**bold**) in any text field.\n\n"
+        "NO URLs, NO domain names, NO hashtags (#), NO @mentions, NO Markdown (**bold**) in any text field.\n"
+        "7. UNIQUE PER-SLIDE VISUALS: NEVER repeat the same visual scene across slides! Write a distinct, concrete, "
+        "100% story-relatable 'image_prompt' for 'cover', EVERY slide in 'slides', and 'closer'. Each prompt must depict "
+        "a DIFFERENT subject/camera angle directly tied to that slide's specific point (e.g. wide product hero vs macro "
+        "chip/lens detail vs real-world studio/gameplay scene) and end with 'photorealistic editorial photography, zero text, no words, no watermark'.\n\n"
         "Return ONLY valid JSON matching this exact schema:\n"
         "{\n"
         '  "style": "one of: pubity_flash, complex_highlight, verge_magazine, cyber_bento, cinema_spotlight, swiss_brutalist, social_breaking",\n'
-        '  "cover": {"kicker": "1-3 uppercase words", "headline": "6-11 words with ==highlight==", "subline": "optional 0-12 words"},\n'
+        '  "cover": {"kicker": "1-3 uppercase words", "headline": "6-11 words with ==highlight==", "subline": "optional 0-12 words", "image_prompt": "distinct photorealistic hero scene, zero text"},\n'
         '  "slides": [\n'
         '    {"layout": "photo_caption|big_stat|bento_facts|bold_statement|versus_split", "kicker": "2-4 fresh uppercase words", '
         '"headline": "4-10 words with optional ==highlight==", "body": "1-2 short punchy sentences (max 155 chars)", '
         '"stat": "only for big_stat e.g. 2.4x or $599", "stat_label": "only for big_stat (2-4 words)", '
         '"tiles": [{"label": "2-3 words", "value": "5-12 words"}], '
-        '"left_label": "only for versus_split", "left_text": "...", "right_label": "...", "right_text": "..."}\n'
+        '"left_label": "only for versus_split", "left_text": "...", "right_label": "...", "right_text": "...", '
+        '"image_prompt": "distinct photorealistic visual specifically matching THIS slide, different angle from other slides, zero text"}\n'
         "  ],\n"
-        '  "closer": {"eyebrow": "2-3 natural words e.g. BE HONEST or COP OR DROP?", "question": "fun specific debate question under 110 chars", "subtext": "short 3-7 word credit e.g. via MacRumors"},\n'
+        '  "closer": {"eyebrow": "2-3 natural words e.g. BE HONEST or COP OR DROP?", "question": "fun specific debate question under 110 chars", "subtext": "short 3-7 word credit e.g. via MacRumors", "image_prompt": "distinct atmospheric closer photo matching the debate topic, zero text"},\n'
         '  "ig_caption": "Fresh conversational IG caption (Line 1 hook under 95 chars, 2-3 short paragraphs, ends with natural question, NO URLs/hashtags/@mentions)",\n'
         '  "threads_posts": ["Part 1 punchy conversational Threads post under 470 chars w/ 1-2 emojis", "Optional Part 2 under 470 chars ending w/ a question"]\n'
         "}"
@@ -746,3 +811,315 @@ def direct_story(
             LOGGER.warning("[AI Director] Groq unavailable (%s, %.2fs); using local viral storyboard.", type(error).__name__, time.monotonic() - started)
 
     return fallback
+
+
+# ---------------------------------------------------------------------------
+# Multi-Tier Free AI Companion Image Generation & Strict Per-Slide Dedup
+# ---------------------------------------------------------------------------
+
+
+def visual_signature(img: Image.Image) -> dict[str, Any]:
+    """Compute aspect-crop-invariant perceptual signature using the central square + BOX area averaging."""
+    rgb = img.convert("RGB")
+    w, h = rgb.size
+    side = max(8, int(min(w, h) * 0.80))
+    cx0 = max(0, (w - side) // 2)
+    cy0 = max(0, (h - side) // 2)
+    center_sq = rgb.crop((cx0, cy0, min(w, cx0 + side), min(h, cy0 + side)))
+
+    d_grid = center_sq.convert("L").resize((9, 8), Image.Resampling.BOX).tobytes()
+    d_bits = 0
+    for row in range(8):
+        base = row * 9
+        for col in range(8):
+            d_bits = (d_bits << 1) | (1 if d_grid[base + col] > d_grid[base + col + 1] else 0)
+
+    a_px = center_sq.convert("L").resize((8, 8), Image.Resampling.BOX).tobytes()
+    a_avg = sum(a_px) / 64.0
+    a_bits = 0
+    for val in a_px:
+        a_bits = (a_bits << 1) | (1 if val >= a_avg else 0)
+
+    c_vec = list(center_sq.resize((4, 4), Image.Resampling.BOX).tobytes())
+    return {"ahash": a_bits, "dhash": d_bits, "rgb_vec": c_vec}
+
+
+def are_visuals_duplicate(sig_a: dict[str, Any], sig_b: dict[str, Any]) -> bool:
+    """Detect exact duplicates, format re-encodes, and responsive aspect crops of the same photo."""
+    rgb_diff = sum(abs(a - b) for a, b in zip(sig_a["rgb_vec"], sig_b["rgb_vec"])) / max(1, len(sig_a["rgb_vec"]))
+    ahash_dist = (sig_a["ahash"] ^ sig_b["ahash"]).bit_count()
+    dhash_dist = (sig_a["dhash"] ^ sig_b["dhash"]).bit_count()
+    if ahash_dist <= 4 and rgb_diff < 16.0:
+        return True
+    if dhash_dist <= 11 and rgb_diff < 22.0:
+        return True
+    return False
+
+
+def _is_usable_generated_image(img: Image.Image) -> bool:
+    w, h = img.size
+    if w < 360 or h < 360:
+        return False
+    stddev = ImageStat.Stat(img.convert("L")).stddev[0]
+    return stddev >= 7.5
+
+
+def _generate_via_gemini_image(
+    api_key: str,
+    prompt: str,
+    state: dict[str, Any],
+    lock: threading.Lock,
+) -> tuple[Image.Image, str] | None:
+    with lock:
+        if state.get("gemini_blocked"):
+            return None
+
+    configured = os.getenv("GEMINI_IMAGE_MODEL", "").strip()
+    models = tuple(dict.fromkeys(([configured] if configured else []) + list(DEFAULT_GEMINI_IMAGE_MODELS)))
+
+    for model in models:
+        url = f"{GEMINI_API_BASE}/{model}:generateContent"
+        try:
+            resp = requests.post(
+                url,
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
+                },
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "responseModalities": ["TEXT", "IMAGE"],
+                    },
+                },
+                timeout=AI_IMAGE_HTTP_TIMEOUT,
+            )
+            if resp.status_code in {400, 403, 404, 429}:
+                LOGGER.info(
+                    "[2/6 AI Media] Gemini image model '%s' unavailable on current tier (HTTP %s).",
+                    model,
+                    resp.status_code,
+                )
+                continue
+            resp.raise_for_status()
+            candidates = resp.json().get("candidates") or []
+            parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+            for part in parts:
+                inline = part.get("inlineData") or part.get("inline_data") if isinstance(part, dict) else None
+                b64_data = inline.get("data") if isinstance(inline, dict) else None
+                if isinstance(b64_data, str) and b64_data:
+                    raw = base64.b64decode(b64_data)
+                    with Image.open(io.BytesIO(raw)) as opened:
+                        rgb = opened.convert("RGB")
+                    if _is_usable_generated_image(rgb):
+                        return rgb, f"gemini:{model}"
+        except Exception as error:
+            LOGGER.info("[2/6 AI Media] Gemini image model '%s' skipped (%s).", model, type(error).__name__)
+
+    with lock:
+        state["gemini_blocked"] = True
+    return None
+
+
+def _generate_via_pollinations_flux(
+    prompt: str,
+    seed: int,
+    *,
+    aspect_hint: str = "landscape",
+    budget_deadline: float | None = None,
+    state: dict[str, Any] | None = None,
+    lock: threading.Lock | None = None,
+) -> tuple[Image.Image, str] | None:
+    if state is not None and lock is not None:
+        with lock:
+            if state.get("flux_blocked"):
+                return None
+
+    req_w, req_h = (1080, 1350) if aspect_hint == "portrait" else (1024, 640)
+    encoded = quote(prompt[:260], safe="")
+    url = f"{POLLINATIONS_IMAGE_BASE}/{encoded}?model=flux&width={req_w}&height={req_h}&enhance=false&seed={seed}"
+    headers = {"User-Agent": "DailyTechNewsBot/1.0 (editorial visual companion)"}
+    poll_key = os.getenv("POLLINATIONS_API_KEY", "").strip()
+    if poll_key:
+        headers["Authorization"] = f"Bearer {poll_key}"
+
+    for attempt in range(2):
+        if budget_deadline is not None and time.monotonic() >= budget_deadline:
+            return None
+        try:
+            resp = requests.get(url, headers=headers, timeout=AI_IMAGE_HTTP_TIMEOUT)
+            if resp.status_code == 402:
+                if state is not None and lock is not None:
+                    with lock:
+                        state["flux_blocked"] = True
+                return None
+            if resp.status_code in {429, 503} and attempt == 0:
+                try:
+                    wait_s = min(11.0, max(3.0, float(resp.headers.get("Retry-After") or 8.0)))
+                except ValueError:
+                    wait_s = 8.0
+                if budget_deadline is None or (time.monotonic() + wait_s + 4.0) < budget_deadline:
+                    time.sleep(wait_s + 0.5)
+                    continue
+                return None
+            if resp.status_code != 200 or not resp.headers.get("Content-Type", "").lower().startswith("image/"):
+                return None
+            with Image.open(io.BytesIO(resp.content)) as opened:
+                rgb = opened.convert("RGB")
+            w, h = rgb.size
+            # Cleanly trim outer margin so framing is razor-sharp and free of any corner mark.
+            cropped = rgb.crop((int(w * 0.03), int(h * 0.02), int(w * 0.97), int(h * 0.91)))
+            if _is_usable_generated_image(cropped):
+                return cropped, "flux"
+            return None
+        except Exception as error:
+            LOGGER.info("[2/6 AI Media] Flux image generation skipped (%s).", type(error).__name__)
+            return None
+    return None
+
+
+def generate_ai_slide_image(
+    prompt: str,
+    seed: int,
+    *,
+    aspect_hint: str = "landscape",
+    budget_deadline: float | None = None,
+    state: dict[str, Any] | None = None,
+    lock: threading.Lock | None = None,
+) -> dict[str, Any] | None:
+    """Generate one 100% story-relatable AI companion photo (Gemini Image -> free Flux fallback)."""
+    shared_state = state if state is not None else {}
+    shared_lock = lock if lock is not None else threading.Lock()
+
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        gem_res = _generate_via_gemini_image(gemini_key, prompt, shared_state, shared_lock)
+        if gem_res is not None:
+            img, provider = gem_res
+            return {"image": img, "credit": "AI VISUAL", "origin": provider, "visual_sig": visual_signature(img)}
+
+    if os.getenv("ENABLE_FREE_FLUX_FALLBACK", "true").strip().lower() != "false":
+        flux_res = _generate_via_pollinations_flux(
+            prompt,
+            seed,
+            aspect_hint=aspect_hint,
+            budget_deadline=budget_deadline,
+            state=shared_state,
+            lock=shared_lock,
+        )
+        if flux_res is not None:
+            img, provider = flux_res
+            return {"image": img, "credit": "AI VISUAL", "origin": provider, "visual_sig": visual_signature(img)}
+
+    return None
+
+
+def populate_unique_slide_images(
+    topic: dict,
+    storyboard: dict[str, Any],
+    source_images: list[dict],
+    *,
+    max_slides: int = 5,
+    allow_ai_images: bool = False,
+) -> list[dict[str, Any] | None]:
+    """Assign a strictly unique image to EVERY slide (verified source photos first, relatable AI photos for the rest).
+
+    Guarantees ZERO duplicate images across all slides in the carousel.
+    """
+    inner_slides = list(storyboard.get("slides") or [])[: max(0, max_slides - 2)] if max_slides > 1 else []
+    total_slides = 1 if max_slides <= 1 else (2 + len(inner_slides))
+
+    slide_prompts: list[str] = [
+        str((storyboard.get("cover") or {}).get("image_prompt") or build_relatable_image_prompt(topic, topic.get("text", ""), 0))
+    ]
+    slide_aspects: list[str] = ["portrait"]
+    if total_slides > 1:
+        for idx, s_spec in enumerate(inner_slides, start=1):
+            focus = str(s_spec.get("headline") or s_spec.get("body") or topic.get("text", ""))
+            slide_prompts.append(str(s_spec.get("image_prompt") or build_relatable_image_prompt(topic, focus, idx)))
+            slide_aspects.append("portrait" if s_spec.get("layout") == "photo_caption" else "landscape")
+        closer_spec = storyboard.get("closer") or {}
+        slide_prompts.append(
+            str(closer_spec.get("image_prompt") or build_relatable_image_prompt(topic, str(closer_spec.get("question") or ""), 4))
+        )
+        slide_aspects.append("portrait")
+
+    # 1) Deduplicate incoming verified source photos so responsive hero crops never occupy two slides.
+    unique_source: list[dict[str, Any]] = []
+    seen_sigs: list[dict[str, Any]] = []
+    for entry in source_images:
+        img = entry.get("image") if isinstance(entry, dict) else (entry if isinstance(entry, Image.Image) else None)
+        if not isinstance(img, Image.Image):
+            continue
+        sig = entry.get("visual_sig") if (isinstance(entry, dict) and isinstance(entry.get("visual_sig"), dict)) else visual_signature(img)
+        if any(are_visuals_duplicate(sig, prev) for prev in seen_sigs):
+            continue
+        seen_sigs.append(sig)
+        unique_source.append({
+            **(entry if isinstance(entry, dict) else {}),
+            "image": img,
+            "origin": (entry.get("origin") if isinstance(entry, dict) else None) or "source",
+            "visual_sig": sig,
+        })
+        if len(unique_source) >= total_slides:
+            break
+
+    assigned: list[dict[str, Any] | None] = [None] * total_slides
+    for idx, src_entry in enumerate(unique_source[:total_slides]):
+        assigned[idx] = src_entry
+
+    missing_indices = [idx for idx in range(total_slides) if assigned[idx] is None]
+    if not missing_indices or not allow_ai_images:
+        return assigned
+
+    # 2) Generate 100% story-relatable AI visuals sequentially (avoids anonymous IP burst 503s).
+    started = time.monotonic()
+    budget_deadline = started + 42.0
+    base_seed = _story_seed(topic) % 1_000_000
+    state: dict[str, Any] = {}
+    lock = threading.Lock()
+    ai_count = 0
+
+    for pos, slot_idx in enumerate(missing_indices):
+        if time.monotonic() >= budget_deadline:
+            break
+        prompt = slide_prompts[slot_idx]
+        aspect_hint = slide_aspects[slot_idx]
+        slot_seed = base_seed + (slot_idx + 1) * 7919
+        cand = generate_ai_slide_image(
+            prompt,
+            slot_seed,
+            aspect_hint=aspect_hint,
+            budget_deadline=budget_deadline,
+            state=state,
+            lock=lock,
+        )
+        if cand is None:
+            continue
+        if any(are_visuals_duplicate(cand["visual_sig"], prev) for prev in seen_sigs):
+            alt_prompt = build_relatable_image_prompt(topic, prompt, variant_idx=slot_idx + 2)
+            cand = generate_ai_slide_image(
+                alt_prompt,
+                base_seed + (slot_idx + 11) * 104729,
+                aspect_hint=aspect_hint,
+                budget_deadline=budget_deadline,
+                state=state,
+                lock=lock,
+            )
+            if cand is None or any(are_visuals_duplicate(cand["visual_sig"], prev) for prev in seen_sigs):
+                continue
+        seen_sigs.append(cand["visual_sig"])
+        assigned[slot_idx] = cand
+        ai_count += 1
+        # Polite 2.5s pacing between free Flux calls prevents anonymous burst throttling.
+        if cand.get("origin") == "flux" and pos < len(missing_indices) - 1 and (time.monotonic() + 5.0) < budget_deadline:
+            time.sleep(2.5)
+
+    LOGGER.info(
+        "[2/6 AI Media] Assigned %d unique slide visual(s): %d verified source + %d relatable AI generated (0 duplicates, %.2fs).",
+        sum(1 for x in assigned if x is not None),
+        len(unique_source[:total_slides]),
+        ai_count,
+        time.monotonic() - started,
+    )
+    return assigned

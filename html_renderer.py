@@ -711,27 +711,60 @@ def _shared_css(tokens: dict[str, str], style: str, allow_remote_fonts: bool) ->
   /* ======================================================================
      INNER SLIDE LAYOUTS (Zero Corporate Boxes — Pure Modern IG Visual Beats)
      ====================================================================== */
-  .inner-ambient {{
+  /* Unique per-slide visual headers & backdrops (ZERO hero reuse across slides) */
+  .inner-mesh {{
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+  }}
+  .inner-top-bleed {{
+    position: relative;
+    width: 100%;
+    height: 500px;
+    flex: 0 0 500px;
+    overflow: hidden;
+    z-index: 2;
+  }}
+  .inner-top-bleed::after {{
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(7,8,12,0.46) 0%, transparent 30%, rgba(7,8,12,0.18) 56%, var(--obsidian) 100%);
+    z-index: 3;
+  }}
+  .inner-light .inner-top-bleed::after {{
+    background: linear-gradient(180deg, rgba(17,18,22,0.22) 0%, transparent 36%, rgba(243,241,234,0.12) 64%, var(--light-bg) 100%);
+  }}
+  .inner-visual-window {{
+    width: 100%;
+    height: 300px;
+    flex: 0 0 300px;
+    border-radius: 24px;
+    overflow: hidden;
+    margin-bottom: 26px;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 20px 54px rgba(0, 0, 0, 0.48);
+  }}
+  .inner-light .inner-visual-window {{
+    border: 2px solid #111216;
+    box-shadow: none;
+  }}
+  .closer-photo-bg {{
     position: absolute;
     inset: 0;
     z-index: 1;
     overflow: hidden;
   }}
-  .inner-ambient img {{
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    filter: blur(72px) brightness(0.24) saturate(1.3);
-    transform: scale(1.22);
+  .closer-photo-bg .photo-cover {{
+    filter: brightness(0.36) contrast(1.08) saturate(1.12);
   }}
-  .inner-ambient-overlay {{
+  .closer-photo-scrim {{
     position: absolute;
     inset: 0;
     z-index: 2;
     background:
-      radial-gradient(circle at 18% 18%, rgba(var(--pop-rgb), 0.16), transparent 48%),
-      radial-gradient(circle at 85% 82%, rgba(var(--wash-rgb), 0.16), transparent 52%),
-      rgba(7, 8, 12, 0.62);
+      radial-gradient(circle at 50% 45%, rgba(7,8,12,0.34) 0%, rgba(7,8,12,0.86) 100%);
   }}
   .inner-light {{
     background: var(--light-bg);
@@ -1115,6 +1148,90 @@ def _shared_css(tokens: dict[str, str], style: str, allow_remote_fonts: bool) ->
   .inner-light .closer-sub {{
     color: rgba(17, 18, 22, 0.62);
   }}
+  /* Compact variants when slide showcases its own crisp visual window/bleed */
+  .inner-stat.with-photo .body-wrap {{
+    padding: 16px 64px 96px 64px;
+    justify-content: flex-start;
+  }}
+  .inner-stat.with-photo .stat-figure {{
+    font-size: 152px;
+    margin: 4px 0 14px 0;
+  }}
+  .inner-stat.with-photo .stat-label {{
+    font-size: 28px;
+    margin-bottom: 22px;
+  }}
+  .inner-stat.with-photo .stat-divider {{
+    margin-bottom: 22px;
+  }}
+  .inner-stat.with-photo p {{
+    font-size: 30px;
+    line-height: 1.38;
+  }}
+  .inner-bento.with-photo .body-wrap {{
+    padding: 112px 54px 92px 54px;
+    justify-content: flex-start;
+  }}
+  .inner-bento.with-photo h2 {{
+    font-size: 44px;
+    margin-bottom: 22px;
+  }}
+  .inner-bento.with-photo .bento-grid {{
+    gap: 16px;
+  }}
+  .inner-bento.with-photo .bento-tile {{
+    padding: 24px 26px;
+    min-height: 160px;
+    gap: 10px;
+    border-radius: 22px;
+  }}
+  .inner-bento.with-photo .bento-tile.span-2 {{
+    min-height: 140px;
+  }}
+  .inner-bento.with-photo .bento-label {{
+    margin-bottom: 6px;
+    font-size: 15px;
+  }}
+  .inner-bento.with-photo .bento-val {{
+    font-size: 25px;
+    line-height: 1.3;
+  }}
+  .inner-versus.with-photo .body-wrap {{
+    padding: 112px 54px 92px 54px;
+    justify-content: flex-start;
+  }}
+  .inner-versus.with-photo h2 {{
+    font-size: 44px;
+    margin-bottom: 24px;
+  }}
+  .inner-versus.with-photo .vs-col {{
+    padding: 28px 28px;
+    min-height: 245px;
+    gap: 16px;
+    border-radius: 22px;
+  }}
+  .inner-versus.with-photo .vs-tag {{
+    margin-bottom: 8px;
+  }}
+  .inner-versus.with-photo .vs-text {{
+    font-size: 27px;
+    line-height: 1.34;
+  }}
+  .inner-statement.with-photo .body-wrap {{
+    padding: 20px 64px 96px 64px;
+    justify-content: flex-start;
+  }}
+  .inner-statement.with-photo h2 {{
+    font-size: 52px;
+    line-height: 1.1;
+  }}
+  .inner-statement.with-photo .accent-line {{
+    margin: 24px 0;
+  }}
+  .inner-statement.with-photo p {{
+    font-size: 28px;
+    line-height: 1.4;
+  }}
 </style>"""
 
 
@@ -1290,15 +1407,154 @@ def _render_cover_html(
     )
 
 
-def _inner_backdrop(hero_uri: str | None, is_light: bool) -> str:
+def _unique_mesh_backdrop(slide_idx: int, is_light: bool) -> str:
+    """Distinct per-slide geometric mesh backdrop when running offline without an image for that slot."""
     if is_light:
         return ""
-    if hero_uri:
-        return (
-            f'<div class="inner-ambient"><img src="{hero_uri}" alt="" /></div>'
-            f'<div class="inner-ambient-overlay"></div>'
+    spots = (
+        ("16% 18%", "84% 78%", 145),
+        ("82% 20%", "18% 82%", 210),
+        ("24% 80%", "78% 22%", 305),
+        ("74% 72%", "22% 26%", 175),
+        ("50% 22%", "48% 86%", 255),
+    )
+    p1, p2, deg = spots[slide_idx % len(spots)]
+    style_attr = (
+        f"background:"
+        f"radial-gradient(circle at {p1}, rgba(var(--pop-rgb), 0.24), transparent 50%),"
+        f"radial-gradient(circle at {p2}, rgba(var(--wash-rgb), 0.22), transparent 54%),"
+        f"linear-gradient({deg}deg, #090b11 0%, var(--deep) 55%, #050609 100%);"
+    )
+    return f'<div class="inner-mesh" style="{style_attr}"></div>'
+
+
+_SVG_TOPIC_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("optics", ("camera", "aperture", "lens", "optic", "sensor", "photo", "bokeh", "48mp", "f/1.", "zoom")),
+    ("silicon", ("chip", "gpu", "cpu", "silicon", "processor", "rtx", "ryzen", "snapdragon", "blackwell", "nm", "isp", "ram", "memory")),
+    ("gaming", ("game", "gaming", "ps5", "ps6", "xbox", "switch", "fps", "controller", "console", "steam", "gta")),
+    ("space", ("space", "nasa", "rocket", "orbit", "starship", "artemis", "satellite", "moon", "mars")),
+    ("neural", ("ai", "llm", "neural", "gemini", "chatgpt", "claude", "model", "agent", "openai", "inference")),
+    ("mobile", ("iphone", "galaxy", "pixel", "phone", "watch", "oled", "display", "battery", "mah", "120hz", "ios", "android")),
+    ("waveform", ("audio", "speed", "benchmark", "performance", "fast", "hz", "bandwidth", "network", "5g", "wifi", "thunderbolt")),
+    ("matrix", ("cloud", "security", "code", "developer", "open-source", "software", "update", "launch", "pro")),
+)
+
+
+def _pick_unique_svg_kind(context_text: str, slide_idx: int, used_kinds: set[str]) -> str:
+    """Select the highest-relevance schematic motif that has NOT been used on any earlier slide."""
+    low = context_text.lower()
+    all_kinds = [k for k, _ in _SVG_TOPIC_KEYWORDS]
+    scored = sorted(
+        ((sum(1 for kw in kws if kw in low), -pos, kind) for pos, (kind, kws) in enumerate(_SVG_TOPIC_KEYWORDS)),
+        reverse=True,
+    )
+    for score, _, kind in scored:
+        if score > 0 and kind not in used_kinds:
+            used_kinds.add(kind)
+            return kind
+    # Deterministic non-repeating fallback order.
+    for offset in range(len(all_kinds)):
+        cand = all_kinds[(slide_idx + offset) % len(all_kinds)]
+        if cand not in used_kinds:
+            used_kinds.add(cand)
+            return cand
+    return all_kinds[slide_idx % len(all_kinds)]
+
+
+def _relatable_topic_svg_banner(
+    context_text: str,
+    slide_idx: int,
+    is_light: bool,
+    used_kinds: set[str] | None = None,
+) -> str:
+    """Render a sleek 100% topic-relatable, never-repeated vector schematic visual."""
+    stroke = "#111216" if is_light else "#ffffff"
+    bg = "#e8e5dc" if is_light else "#0b0d14"
+    tracker = used_kinds if used_kinds is not None else set()
+    kind = _pick_unique_svg_kind(context_text, slide_idx, tracker)
+
+    grid = (
+        f'<g stroke="{stroke}" stroke-opacity="0.07" stroke-width="1">'
+        f'<line x1="0" y1="75" x2="972" y2="75"/><line x1="0" y1="150" x2="972" y2="150"/><line x1="0" y1="225" x2="972" y2="225"/>'
+        f'<line x1="243" y1="0" x2="243" y2="300"/><line x1="486" y1="0" x2="486" y2="300"/><line x1="729" y1="0" x2="729" y2="300"/>'
+        f"</g>"
+    )
+
+    if kind == "optics":
+        art = (
+            f'<circle cx="486" cy="150" r="116" fill="none" stroke="{stroke}" stroke-opacity="0.20" stroke-width="2"/>'
+            f'<circle cx="486" cy="150" r="86" fill="none" stroke="var(--pop)" stroke-width="3"/>'
+            f'<circle cx="486" cy="150" r="46" fill="rgba(var(--pop-rgb),0.20)" stroke="var(--pop)" stroke-width="2.5"/>'
+            f'<polygon points="486,68 540,118 520,188 452,188 432,118" fill="none" stroke="{stroke}" stroke-opacity="0.6" stroke-width="2"/>'
+            f'<line x1="280" y1="150" x2="394" y2="150" stroke="var(--pop)" stroke-width="2" stroke-dasharray="6 6"/>'
+            f'<line x1="578" y1="150" x2="692" y2="150" stroke="var(--pop)" stroke-width="2" stroke-dasharray="6 6"/>'
         )
-    return '<div class="inner-ambient"><div class="abstract-backdrop"></div></div>'
+    elif kind == "silicon":
+        traces = "".join(
+            f'<line x1="{350 + i*34}" y1="38" x2="{350 + i*34}" y2="72" stroke="var(--pop)" stroke-width="3"/>'
+            f'<line x1="{350 + i*34}" y1="228" x2="{350 + i*34}" y2="262" stroke="var(--pop)" stroke-width="3"/>'
+            for i in range(9)
+        )
+        art = (
+            f'<rect x="328" y="72" width="316" height="156" rx="18" fill="rgba(var(--pop-rgb),0.15)" stroke="var(--pop)" stroke-width="3"/>'
+            f'<rect x="370" y="100" width="232" height="100" rx="10" fill="none" stroke="{stroke}" stroke-opacity="0.48" stroke-width="2"/>'
+            f'<line x1="486" y1="100" x2="486" y2="200" stroke="var(--pop)" stroke-opacity="0.5" stroke-width="2"/>'
+            f'<line x1="370" y1="150" x2="602" y2="150" stroke="var(--pop)" stroke-opacity="0.5" stroke-width="2"/>'
+            f"{traces}"
+        )
+    elif kind == "gaming":
+        art = (
+            f'<rect x="332" y="76" width="308" height="148" rx="70" fill="rgba(var(--pop-rgb),0.15)" stroke="var(--pop)" stroke-width="3"/>'
+            f'<circle cx="410" cy="150" r="26" fill="none" stroke="{stroke}" stroke-opacity="0.72" stroke-width="3"/>'
+            f'<circle cx="556" cy="132" r="10" fill="var(--pop)"/><circle cx="582" cy="154" r="10" fill="{stroke}" fill-opacity="0.65"/>'
+            f'<circle cx="532" cy="154" r="10" fill="{stroke}" fill-opacity="0.35"/><circle cx="556" cy="176" r="10" fill="var(--pop)" fill-opacity="0.55"/>'
+        )
+    elif kind == "space":
+        art = (
+            f'<ellipse cx="486" cy="160" rx="260" ry="76" fill="none" stroke="var(--pop)" stroke-width="2.5" stroke-dasharray="10 7"/>'
+            f'<circle cx="486" cy="150" r="56" fill="rgba(var(--pop-rgb),0.22)" stroke="var(--pop)" stroke-width="3"/>'
+            f'<circle cx="708" cy="122" r="13" fill="{stroke}"/><circle cx="288" cy="186" r="8" fill="var(--pop)"/>'
+        )
+    elif kind == "mobile":
+        art = (
+            f'<rect x="420" y="32" width="132" height="236" rx="24" fill="rgba(var(--pop-rgb),0.15)" stroke="var(--pop)" stroke-width="3"/>'
+            f'<rect x="464" y="48" width="44" height="10" rx="5" fill="{stroke}" fill-opacity="0.7"/>'
+            f'<circle cx="286" cy="150" r="54" fill="none" stroke="{stroke}" stroke-opacity="0.24" stroke-width="2"/>'
+            f'<circle cx="686" cy="150" r="54" fill="none" stroke="var(--pop)" stroke-opacity="0.5" stroke-width="2"/>'
+        )
+    elif kind == "waveform":
+        bars = "".join(
+            f'<rect x="{250 + i*26}" y="{150 - h//2}" width="14" height="{h}" rx="7" '
+            f'fill="{"var(--pop)" if i % 3 == 0 else stroke}" fill-opacity="{"0.95" if i % 3 == 0 else "0.38"}"/>'
+            for i, h in enumerate((44, 82, 128, 68, 156, 192, 112, 174, 96, 148, 204, 134, 88, 162, 116, 72, 138, 94, 52))
+        )
+        art = bars
+    elif kind == "matrix":
+        cells = "".join(
+            f'<rect x="{318 + c*58}" y="{62 + r*58}" width="42" height="42" rx="10" '
+            f'fill="{"rgba(var(--pop-rgb),0.28)" if (r + c) % 2 == 0 else "none"}" '
+            f'stroke="{"var(--pop)" if (r * c) % 2 == 0 else stroke}" stroke-opacity="0.55" stroke-width="2"/>'
+            for r in range(3)
+            for c in range(6)
+        )
+        art = cells
+    else:
+        art = (
+            f'<line x1="336" y1="86" x2="486" y2="150" stroke="var(--pop)" stroke-width="2.5"/>'
+            f'<line x1="336" y1="214" x2="486" y2="150" stroke="var(--pop)" stroke-width="2.5"/>'
+            f'<line x1="486" y1="150" x2="640" y2="92" stroke="var(--pop)" stroke-width="2.5"/>'
+            f'<line x1="486" y1="150" x2="640" y2="208" stroke="var(--pop)" stroke-width="2.5"/>'
+            f'<circle cx="486" cy="150" r="28" fill="var(--pop)"/>'
+            f'<circle cx="336" cy="86" r="14" fill="{stroke}"/><circle cx="336" cy="214" r="14" fill="{stroke}"/>'
+            f'<circle cx="640" cy="92" r="14" fill="{stroke}"/><circle cx="640" cy="208" r="14" fill="{stroke}"/>'
+        )
+
+    return (
+        f'<div class="inner-visual-window" data-svg-motif="{kind}" '
+        f'style="background:radial-gradient(circle at 50% 50%, rgba(var(--pop-rgb),0.20), {bg} 78%);">'
+        f'<svg viewBox="0 0 972 300" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">{grid}{art}</svg>'
+        f"</div>"
+    )
 
 
 def _render_inner_slide_html(
@@ -1308,10 +1564,11 @@ def _render_inner_slide_html(
     slide_idx: int,
     total_slides: int,
     handle: str,
-    hero_uri: str | None,
-    feature_photo: tuple[str, float] | None,
+    slide_photo: tuple[str, float] | None,
+    used_svg_kinds: set[str] | None = None,
 ) -> str:
     layout = str(slide.get("layout") or "bold_statement")
+    has_photo = slide_photo is not None
     is_light = style == "swiss_brutalist" and layout != "photo_caption"
     kicker = html.escape(str(slide.get("kicker") or "").upper())
     hl_class = "hl-swiss" if is_light else ("hl-marker" if style == "complex_highlight" else ("hl-serif" if style == "verge_magazine" else "hl"))
@@ -1334,9 +1591,11 @@ def _render_inner_slide_html(
         f"</div>"
     )
     light_cls = "inner-light" if is_light else ""
+    photo_cls = "with-photo" if (has_photo or layout in {"bento_facts", "versus_split"}) else ""
+    topic_ctx = f"{kicker} {slide.get('headline', '')} {slide.get('body', '')} {slide.get('image_prompt', '')}"
 
-    if layout == "photo_caption" and (feature_photo is not None or hero_uri is not None):
-        uri, aspect = feature_photo if feature_photo is not None else (hero_uri, 1.5)
+    if layout == "photo_caption" and slide_photo is not None:
+        uri, aspect = slide_photo
         main_copy = (
             f'<h2>{headline_html}</h2>{f"<p>{body_text}</p>" if body_text else ""}'
             if headline_html
@@ -1358,10 +1617,16 @@ def _render_inner_slide_html(
     if layout == "big_stat" and slide.get("stat"):
         stat_val = html.escape(str(slide["stat"]))
         stat_lbl = html.escape(str(slide.get("stat_label") or kicker))
-        stat_px = 188 if len(stat_val) <= 6 else (146 if len(stat_val) <= 10 else 112)
+        base_px = 152 if has_photo else 188
+        stat_px = base_px if len(stat_val) <= 6 else (124 if len(stat_val) <= 10 else 98)
+        top_visual = (
+            f'<div class="inner-top-bleed">{_photo_layer_html(slide_photo[0], slide_photo[1])}</div>'
+            if slide_photo is not None
+            else _unique_mesh_backdrop(slide_idx, is_light)
+        )
         return (
-            f'<div class="slide grain inner-stat {light_cls}">'
-            f"  {_inner_backdrop(hero_uri, is_light)}"
+            f'<div class="slide grain inner-stat {light_cls} {photo_cls}">'
+            f"  {top_visual}"
             f"  {top_chrome}"
             f'  <div class="body-wrap">'
             f'    <div class="inner-kicker">{kicker}</div>'
@@ -1375,7 +1640,7 @@ def _render_inner_slide_html(
         )
 
     if layout == "bento_facts" and slide.get("tiles"):
-        tiles = list(slide["tiles"])[:4]
+        tiles = list(slide["tiles"])[: (3 if has_photo else 4)]
         tile_html_parts: list[str] = []
         for idx, t in enumerate(tiles):
             span_cls = " span-2" if (len(tiles) == 3 and idx == 0) or len(tiles) == 1 else ""
@@ -1385,11 +1650,17 @@ def _render_inner_slide_html(
                 f'  <div class="bento-val">{html.escape(str(t["value"]))}</div>'
                 f"</div>"
             )
+        window_html = (
+            f'<div class="inner-visual-window">{_photo_layer_html(slide_photo[0], slide_photo[1])}</div>'
+            if slide_photo is not None
+            else _relatable_topic_svg_banner(topic_ctx, slide_idx, is_light, used_svg_kinds)
+        )
         return (
-            f'<div class="slide grain inner-bento {light_cls}">'
-            f"  {_inner_backdrop(hero_uri, is_light)}"
+            f'<div class="slide grain inner-bento {light_cls} {photo_cls}">'
+            f"  {_unique_mesh_backdrop(slide_idx, is_light)}"
             f"  {top_chrome}"
             f'  <div class="body-wrap">'
+            f"    {window_html}"
             f'    <div class="inner-kicker">{kicker}</div>'
             f'    {f"<h2>{headline_html}</h2>" if headline_html else ""}'
             f'    <div class="bento-grid">{"".join(tile_html_parts)}</div>'
@@ -1399,11 +1670,17 @@ def _render_inner_slide_html(
         )
 
     if layout == "versus_split" and slide.get("left_text") and slide.get("right_text"):
+        window_html = (
+            f'<div class="inner-visual-window">{_photo_layer_html(slide_photo[0], slide_photo[1])}</div>'
+            if slide_photo is not None
+            else _relatable_topic_svg_banner(topic_ctx, slide_idx, is_light, used_svg_kinds)
+        )
         return (
-            f'<div class="slide grain inner-versus {light_cls}">'
-            f"  {_inner_backdrop(hero_uri, is_light)}"
+            f'<div class="slide grain inner-versus {light_cls} {photo_cls}">'
+            f"  {_unique_mesh_backdrop(slide_idx, is_light)}"
             f"  {top_chrome}"
             f'  <div class="body-wrap">'
+            f"    {window_html}"
             f'    <div class="inner-kicker">{kicker}</div>'
             f'    {f"<h2>{headline_html}</h2>" if headline_html else ""}'
             f'    <div class="vs-grid">'
@@ -1421,10 +1698,15 @@ def _render_inner_slide_html(
             f"</div>"
         )
 
-    # Default: bold_statement
+    # Default: bold_statement (with its own dedicated top photo bleed when slide_photo exists!)
+    top_visual = (
+        f'<div class="inner-top-bleed">{_photo_layer_html(slide_photo[0], slide_photo[1])}</div>'
+        if slide_photo is not None
+        else _unique_mesh_backdrop(slide_idx, is_light)
+    )
     return (
-        f'<div class="slide grain inner-statement {light_cls}">'
-        f"  {_inner_backdrop(hero_uri, is_light)}"
+        f'<div class="slide grain inner-statement {light_cls} {photo_cls}">'
+        f"  {top_visual}"
         f"  {top_chrome}"
         f'  <div class="body-wrap">'
         f'    <div class="inner-kicker">{kicker}</div>'
@@ -1442,18 +1724,25 @@ def _render_closer_html(
     closer: dict[str, Any],
     total_slides: int,
     handle: str,
-    hero_uri: str | None,
+    closer_photo: tuple[str, float] | None,
 ) -> str:
-    is_light = style == "swiss_brutalist"
+    is_light = style == "swiss_brutalist" and closer_photo is None
     light_cls = "inner-light" if is_light else ""
     eyebrow = html.escape(str(closer.get("eyebrow") or "BE HONEST").upper())
     question = html.escape(str(closer.get("question") or "Worth the hype or skipping this?"))
     subtext = html.escape(str(closer.get("subtext") or ""))
     counter_cls = "slide-counter light-counter" if is_light else "slide-counter"
 
+    backdrop_html = (
+        f'<div class="closer-photo-bg">{_photo_layer_html(closer_photo[0], closer_photo[1])}</div>'
+        f'<div class="closer-photo-scrim"></div>'
+        if closer_photo is not None
+        else _unique_mesh_backdrop(total_slides + 1, is_light)
+    )
+
     return (
         f'<div class="slide grain inner-closer {light_cls}">'
-        f"  {_inner_backdrop(hero_uri, is_light)}"
+        f"  {backdrop_html}"
         f'  <div class="top-chrome"><div></div><div class="{counter_cls}">{total_slides:02d} / {total_slides:02d}</div></div>'
         f'  <div class="body-wrap">'
         f'    <div class="closer-eyebrow">{eyebrow}</div>'
@@ -1474,30 +1763,42 @@ def build_carousel_html_docs(
     handle: str = "@thechronobyte",
     max_slides: int = 5,
     allow_remote_fonts: bool | None = None,
+    allow_ai_images: bool | None = None,
 ) -> list[str]:
-    """Build self-contained 1080x1350 HTML documents for a complete Instagram carousel."""
+    """Build self-contained 1080x1350 HTML documents with strictly unique visuals on every slide."""
+    import ai_director
+
     if allow_remote_fonts is None:
         allow_remote_fonts = os.getenv("ALLOW_REMOTE_FONTS", "true").strip().lower() != "false"
+    if allow_ai_images is None:
+        raw_ai_img = os.getenv("ENABLE_AI_IMAGES", "").strip().lower()
+        allow_ai_images = raw_ai_img == "true"
 
     style = str(storyboard.get("style") or "pubity_flash")
     tokens = _derive_css_tokens(palette, style)
     css = _shared_css(tokens, style, allow_remote_fonts=allow_remote_fonts)
 
-    encoded_photos: list[tuple[str, float]] = [
-        _image_to_data_uri(entry["image"])
-        for entry in source_images
-        if isinstance(entry, dict) and isinstance(entry.get("image"), Image.Image)
+    unique_slots = ai_director.populate_unique_slide_images(
+        topic,
+        storyboard,
+        source_images,
+        max_slides=max_slides,
+        allow_ai_images=allow_ai_images,
+    )
+    encoded_slots: list[tuple[str, float] | None] = [
+        _image_to_data_uri(slot["image"]) if (isinstance(slot, dict) and isinstance(slot.get("image"), Image.Image)) else None
+        for slot in unique_slots
     ]
-    hero_uri, hero_aspect = encoded_photos[0] if encoded_photos else (None, 1.5)
-    extra_photos = encoded_photos[1:]
+
+    cover_uri, cover_aspect = encoded_slots[0] if (encoded_slots and encoded_slots[0] is not None) else (None, 1.5)
 
     if max_slides <= 1:
         cover_body = _render_cover_html(
             style=style,
             cover=storyboard.get("cover") or {},
             is_rumor=bool(topic.get("is_rumor")),
-            hero_uri=hero_uri,
-            hero_aspect=hero_aspect,
+            hero_uri=cover_uri,
+            hero_aspect=cover_aspect,
             handle=handle,
             total_slides=1,
             tokens=tokens,
@@ -1506,33 +1807,27 @@ def build_carousel_html_docs(
 
     inner_slides = list(storyboard.get("slides") or [])[: max(0, max_slides - 2)]
     total_slides = 2 + len(inner_slides)
-    docs: list[str] = []
+    while len(encoded_slots) < total_slides:
+        encoded_slots.append(None)
 
-    docs.append(
+    docs: list[str] = [
         _wrap_html_doc(
             _render_cover_html(
                 style=style,
                 cover=storyboard.get("cover") or {},
                 is_rumor=bool(topic.get("is_rumor")),
-                hero_uri=hero_uri,
-                hero_aspect=hero_aspect,
+                hero_uri=cover_uri,
+                hero_aspect=cover_aspect,
                 handle=handle,
                 total_slides=total_slides,
                 tokens=tokens,
             ),
             css,
         )
-    )
+    ]
 
-    photo_cursor = 0
+    used_svg_kinds: set[str] = set()
     for idx, slide_spec in enumerate(inner_slides, start=2):
-        feature_photo: tuple[str, float] | None = None
-        if slide_spec.get("layout") == "photo_caption":
-            if photo_cursor < len(extra_photos):
-                feature_photo = extra_photos[photo_cursor]
-                photo_cursor += 1
-            elif hero_uri is not None:
-                feature_photo = (hero_uri, hero_aspect)
         docs.append(
             _wrap_html_doc(
                 _render_inner_slide_html(
@@ -1541,8 +1836,8 @@ def build_carousel_html_docs(
                     slide_idx=idx,
                     total_slides=total_slides,
                     handle=handle,
-                    hero_uri=hero_uri,
-                    feature_photo=feature_photo,
+                    slide_photo=encoded_slots[idx - 1],
+                    used_svg_kinds=used_svg_kinds,
                 ),
                 css,
             )
@@ -1555,7 +1850,7 @@ def build_carousel_html_docs(
                 closer=storyboard.get("closer") or {},
                 total_slides=total_slides,
                 handle=handle,
-                hero_uri=hero_uri,
+                closer_photo=encoded_slots[total_slides - 1],
             ),
             css,
         )

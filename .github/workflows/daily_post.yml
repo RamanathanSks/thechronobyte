@@ -40,6 +40,7 @@ jobs:
       - name: Run offline tests
         env:
           ALLOW_REMOTE_FONTS: 'false'
+          ENABLE_AI_IMAGES: 'false'
         run: python -m unittest discover -s tests -v
 
       - name: Log workflow run context
@@ -59,6 +60,7 @@ jobs:
           MAX_NEWS_AGE_HOURS: '72'
           STRICT_SOURCE_MODE: 'false' # Gemini AI Creative Director crafts fresh per-post layouts & human copy grounded in verified facts.
           CARD_RENDERER: 'auto'       # Uses pre-installed headless Chrome for bespoke HTML5/CSS3 viral IG carousels (Pillow fallback).
+          ENABLE_AI_IMAGES: 'true'    # Fills slides lacking distinct source photos with 100% story-relatable AI visuals (0 duplicate images).
           # Live Meta quota + spacing guards (prevents back-to-back bursts when GitHub cron jitters).
           CHECK_META_LIMITS: 'true'
           MIN_POST_INTERVAL_HOURS: ${{ github.event_name == 'schedule' && '6' || '0' }}

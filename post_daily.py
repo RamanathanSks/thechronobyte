@@ -82,7 +82,7 @@ MAX_IG_CAPTION_LENGTH = 2200  # Instagram Graph API caption limit.
 IG_BODY_TARGET_LENGTH = 1750  # Rich multi-paragraph mobile caption before CTA + hashtags.
 MAX_ARTICLE_BYTES = 750_000
 MAX_CAROUSEL_SLIDES = 5
-MAX_SOURCE_IMAGES = 3
+MAX_SOURCE_IMAGES = 5
 MEDIA_CONTENT_TAG = "{http://search.yahoo.com/mrss/}content"
 MEDIA_THUMBNAIL_TAG = "{http://search.yahoo.com/mrss/}thumbnail"
 HTTP_TIMEOUT = (5, 20)  # Connect and read timeouts, in seconds.
@@ -419,8 +419,51 @@ def _image_fingerprint(img) -> str:
     return f"{int(bits, 2):016x}"
 
 
+def _image_visual_signature(img) -> dict:
+    """Build aspect-crop-invariant perceptual signature (central square dHash + aHash + 4x4 RGB grid)."""
+    from PIL import Image as _PILImage
+
+    rgb = img.convert("RGB")
+    w, h = rgb.size
+    side = max(8, int(min(w, h) * 0.80))
+    cx0 = max(0, (w - side) // 2)
+    cy0 = max(0, (h - side) // 2)
+    center_sq = rgb.crop((cx0, cy0, min(w, cx0 + side), min(h, cy0 + side)))
+
+    # 8x8 horizontal difference hash (64 bits) on central square.
+    d_grid = center_sq.convert("L").resize((9, 8), _PILImage.Resampling.BOX).tobytes()
+    d_bits = 0
+    for row in range(8):
+        base = row * 9
+        for col in range(8):
+            d_bits = (d_bits << 1) | (1 if d_grid[base + col] > d_grid[base + col + 1] else 0)
+
+    # Central-square 8x8 average hash.
+    a_px = center_sq.convert("L").resize((8, 8), _PILImage.Resampling.BOX).tobytes()
+    a_avg = sum(a_px) / 64.0
+    a_bits = 0
+    for val in a_px:
+        a_bits = (a_bits << 1) | (1 if val >= a_avg else 0)
+
+    # 4x4 spatial RGB vector on central square (48 channels).
+    c_vec = list(center_sq.resize((4, 4), _PILImage.Resampling.BOX).tobytes())
+    return {"ahash": a_bits, "dhash": d_bits, "rgb_vec": c_vec}
+
+
+def _are_images_visually_duplicate(sig_a: dict, sig_b: dict) -> bool:
+    """Return True if two images are exact copies, format variants, or responsive aspect crops of the same shot."""
+    rgb_diff = sum(abs(a - b) for a, b in zip(sig_a["rgb_vec"], sig_b["rgb_vec"])) / max(1, len(sig_a["rgb_vec"]))
+    ahash_dist = (sig_a["ahash"] ^ sig_b["ahash"]).bit_count()
+    dhash_dist = (sig_a["dhash"] ^ sig_b["dhash"]).bit_count()
+    if ahash_dist <= 4 and rgb_diff < 16.0:
+        return True
+    if dhash_dist <= 11 and rgb_diff < 22.0:
+        return True
+    return False
+
+
 def _prepare_source_images(topic: dict, contact: str = "local preview", max_images: int = MAX_SOURCE_IMAGES) -> list[dict]:
-    """Best-effort download, EXIF-fix, size check and dedup of verified official article photos."""
+    """Best-effort download, EXIF-fix, size check and perceptual crop-aware dedup of article photos."""
     from PIL import Image, ImageOps, UnidentifiedImageError
 
     preloaded = topic.get("images")
@@ -433,13 +476,13 @@ def _prepare_source_images(topic: dict, contact: str = "local preview", max_imag
         if approved_image_url(url)
     ]
     if not urls:
-        LOGGER.info("[2/6 Media] No verified source image URLs embedded; using editorial typography art.")
+        LOGGER.info("[2/6 Media] No verified source image URLs embedded; AI companion visuals can supply slide imagery.")
         return []
 
     started = time.monotonic()
     prepared: list[dict] = []
-    seen_fps: set[str] = set()
-    for url in urls[:8]:
+    seen_sigs: list[dict] = []
+    for url in urls[:16]:
         try:
             raw_bytes, final_url, _ = fetch_image_bytes(url, contact)
             with Image.open(io.BytesIO(raw_bytes)) as opened:
@@ -452,16 +495,19 @@ def _prepare_source_images(topic: dict, contact: str = "local preview", max_imag
             if w < 420 or h < 220 or aspect > 4.5 or aspect < 0.25:
                 LOGGER.info("[2/6 Media] Skipped unsuitable image %dx%d (%.2f aspect): %s", w, h, aspect, final_url)
                 continue
-            fp = _image_fingerprint(img)
-            if fp in seen_fps:
+            sig = _image_visual_signature(img)
+            if any(_are_images_visually_duplicate(sig, prev) for prev in seen_sigs):
+                LOGGER.info("[2/6 Media] Skipped duplicate/cropped variant of existing photo: %s", final_url)
                 continue
-            seen_fps.add(fp)
+            seen_sigs.append(sig)
             host = urlsplit(final_url).hostname or topic.get("allowed_host", "")
             prepared.append({
                 "image": img,
                 "url": final_url,
                 "source_host": host,
                 "credit": topic.get("source", host),
+                "origin": "source",
+                "visual_sig": sig,
             })
             if len(prepared) >= max_images:
                 break
@@ -561,8 +607,9 @@ _HIGH_SIGNAL_FACT_PATTERN = re.compile(
 _KNOWN_ENTITY_RE = re.compile(
     r"\b(?:PlayStation\s*\d?|PS[456]|Xbox(?:\s+Series\s+[XS])?|Nintendo\s+Switch\s*\d?|"
     r"Steam\s+Deck|GTA\s*(?:VI|6)|iPhone\s*\d+\s*(?:Pro|Max|Air|Ultra)?|"
-    r"Galaxy\s*(?:S|Z\s*Fold|Z\s*Flip|Tab)\s*\d*\s*(?:Ultra|FE|Plus)?|"
-    r"Pixel\s*\d+\s*(?:Pro|Fold|a)?|iOS\s*\d+|Android\s*\d+|macOS|Windows\s*\d+|"
+    r"Apple\s+Watch(?:\s+Ultra\s*\d*|\s+Series\s*\d*)?|"
+    r"Galaxy\s*(?:Watch|Ring|Buds|S|Z\s*Fold|Z\s*Flip|Tab)\s*\d*\s*(?:Ultra|FE|Plus|Classic)?|"
+    r"Pixel\s*(?:Watch\s*\d*|\d+\s*(?:Pro|Fold|a)?)|iOS\s*\d+|Android\s*\d+|macOS|Windows\s*\d+|"
     r"RTX\s*\d{4}\s*(?:Ti|Super)?|GeForce\s+NOW|Radeon\s+RX\s*\d+|Ryzen\s*\d+|"
     r"Snapdragon\s*\d+(?:\s*Elite|\s*Gen\s*\d)?|ChatGPT|GPT-\d\w*|Claude\s*\d*(?:\.\d)?|"
     r"Gemini\s*\d*(?:\.\d)?|Apple\s+Vision\s+Pro|Starship|Artemis|Blackwell|Rubin)\b",
@@ -658,22 +705,27 @@ def _extract_story_entities(topic: dict, max_entities: int = 4) -> list[str]:
 
 def _resolve_trending_topic_tag(topic: dict, trending_terms: list[str]) -> tuple[str, list[str]]:
     """Match live Google Trends + cross-feed buzz to this story for Threads topic_tag & IG hashtags."""
-    haystack = f"{topic.get('text', '')} {' '.join((topic.get('paragraphs') or [])[:2])}".lower()
+    title_low = str(topic.get("text", "")).lower()
+    haystack = f"{title_low} {' '.join((topic.get('paragraphs') or [])[:2]).lower()}"
     matched_trends: list[str] = []
+    title_matched_trends: list[str] = []
     seen: set[str] = set()
     for term in trending_terms:
         clean = re.sub(r"[.&]+", "", " ".join(term.split())).strip()
         low = clean.lower()
         if len(clean) < 3 or low in seen or low in _ENTITY_STOPWORDS:
             continue
-        if re.search(rf"(?<!\w){re.escape(low)}(?!\w)", haystack):
+        pat = rf"(?<!\w){re.escape(low)}(?!\w)"
+        if re.search(pat, haystack):
             seen.add(low)
             matched_trends.append(clean)
+            if re.search(pat, title_low):
+                title_matched_trends.append(clean)
 
     base_tag = _pick_topic_tag(topic)
-    if matched_trends:
-        # Use the strongest live trending phrase directly as Threads' topic_tag!
-        chosen = matched_trends[0][:50]
+    if title_matched_trends:
+        # Only override the primary cover/Threads topic_tag when the trending phrase is in the headline itself.
+        chosen = title_matched_trends[0][:50]
     else:
         known_hit = _KNOWN_ENTITY_RE.search(topic.get("text", ""))
         chosen = re.sub(r"[.&]+", "", known_hit.group(0)).strip()[:50] if known_hit else base_tag
@@ -2279,6 +2331,16 @@ def _contact_label() -> str:
     return f"https://github.com/{repository}" if repository else "local preview"
 
 
+def _should_allow_ai_images() -> bool:
+    """Enable relatable AI companion slide images automatically in live/CLI runs while staying offline in 5-feed tests."""
+    raw = os.getenv("ENABLE_AI_IMAGES", "").strip().lower()
+    if raw in {"true", "false"}:
+        return raw == "true"
+    if os.getenv("ALLOW_REMOTE_FONTS", "true").strip().lower() == "false":
+        return False
+    return len(NEWS_FEEDS) > 5
+
+
 def publish_instagram_card(topic: dict, caption: str, source_images: list[dict] | None = None) -> str:
     """Render dynamic multi-slide 1080x1350 carousel cards, upload to HTTPS host, and publish to Instagram."""
     from card_generator import render_news_card, render_news_carousel
@@ -2291,10 +2353,13 @@ def publish_instagram_card(topic: dict, caption: str, source_images: list[dict] 
     slug = hashlib.sha256(topic["source_url"].encode("utf-8")).hexdigest()[:8]
     stem = f"{topic['published']:%Y%m%d}-{slug}"
     explicit_single_url = os.getenv("IG_IMAGE_URL", "").strip()
+    allow_ai_imgs = _should_allow_ai_images()
 
     with tempfile.TemporaryDirectory() as tmpdir:
         if explicit_single_url:
-            card_path = render_news_card(topic, Path(tmpdir) / f"{stem}.jpg", source_images=source_images)
+            card_path = render_news_card(
+                topic, Path(tmpdir) / f"{stem}.jpg", source_images=source_images, allow_ai_images=allow_ai_imgs
+            )
             image_urls = [_resolve_card_image_url(card_path)]
         else:
             slide_paths = render_news_carousel(
@@ -2304,6 +2369,7 @@ def publish_instagram_card(topic: dict, caption: str, source_images: list[dict] 
                 max_slides=MAX_CAROUSEL_SLIDES,
                 discussion_prompt=topic.get("discussion_prompt") or _pick_discussion_question(topic),
                 source_images=source_images,
+                allow_ai_images=allow_ai_imgs,
             )
             image_urls = [_resolve_card_image_url(p) for p in slide_paths]
 
@@ -2708,6 +2774,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_slides=MAX_CAROUSEL_SLIDES,
                 discussion_prompt=topic.get("discussion_prompt") or _pick_discussion_question(topic),
                 source_images=source_images,
+                allow_ai_images=_should_allow_ai_images(),
             )
             if slides and slides[0] != target:
                 slides[0].replace(target)
@@ -2785,6 +2852,7 @@ def main(argv: list[str] | None = None) -> int:
                         max_slides=MAX_CAROUSEL_SLIDES,
                         discussion_prompt=topic.get("discussion_prompt") or _pick_discussion_question(topic),
                         source_images=source_images,
+                        allow_ai_images=_should_allow_ai_images(),
                     )
                 LOGGER.info(
                     "DRY RUN: no Instagram request made (%d carousel slide(s), %d source photo(s) ready). Caption preview (%s chars):\n%s",

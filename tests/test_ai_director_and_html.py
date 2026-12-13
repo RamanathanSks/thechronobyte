@@ -218,6 +218,162 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
         self.assertNotIn("super-secret-gemini-key", formatted)
         self.assertIn("[REDACTED]", formatted)
 
+    def test_zero_duplicate_images_across_all_slides_even_with_single_source_photo(self):
+        import re as _re
+        from PIL import ImageDraw
+
+        hero = Image.new("RGB", (1200, 800), (20, 40, 120))
+        ImageDraw.Draw(hero).rectangle((200, 150, 950, 650), fill=(240, 90, 160))
+        palette = cg._resolve_live_palette([{"image": hero}], None, 99)
+        board = {
+            "provider": "gemini:gemini-2.5-flash",
+            "style": "pubity_flash",
+            "cover": {"kicker": "RUMOR · IPHONE 18", "headline": "Apple Testing ==Variable Aperture== Camera", "subline": ""},
+            "slides": [
+                {
+                    "layout": "bento_facts",
+                    "kicker": "CAMERA SPECS",
+                    "headline": "Camera and chip ==upgrades==",
+                    "tiles": [{"label": "OPTICS", "value": "Variable aperture lens"}, {"label": "CHIP", "value": "New silicon ISP"}],
+                },
+                {
+                    "layout": "versus_split",
+                    "kicker": "REALITY CHECK",
+                    "headline": "Camera leap or ==early hype?==",
+                    "left_label": "WIN",
+                    "left_text": "Optical camera depth.",
+                    "right_label": "CATCH",
+                    "right_text": "Unconfirmed prototype.",
+                },
+                {
+                    "layout": "big_stat",
+                    "kicker": "OPTICAL SPEED",
+                    "stat": "2.4x",
+                    "stat_label": "FASTER SENSOR",
+                    "body": "Faster low-light capture.",
+                },
+            ],
+            "closer": {"eyebrow": "BE HONEST", "question": "Upgrading next year?", "subtext": "Unconfirmed rumor"},
+        }
+        docs = html_renderer.build_carousel_html_docs(
+            self.topic,
+            board,
+            palette,
+            [{"image": hero}],
+            max_slides=5,
+            allow_remote_fonts=False,
+            allow_ai_images=False,
+        )
+        self.assertEqual(len(docs), 5)
+
+        seen_uris: list[str] = []
+        for idx, doc in enumerate(docs):
+            uris = set(_re.findall(r"data:image/jpeg;base64,[A-Za-z0-9+/=]+", doc))
+            if idx == 0:
+                self.assertEqual(len(uris), 1)
+            for u in uris:
+                self.assertNotIn(u, seen_uris, f"Slide {idx + 1} reused an image from an earlier slide!")
+                seen_uris.append(u)
+
+        motifs = _re.findall(r'data-svg-motif="([^"]+)"', "\n".join(docs[1:]))
+        self.assertEqual(len(motifs), len(set(motifs)), f"Duplicate SVG fallback motifs found: {motifs}")
+
+    def test_crop_aware_dedup_and_ai_companion_fill_across_gemini_and_flux(self):
+        import base64
+        import io
+        from PIL import ImageDraw
+
+        # Create a textured hero image and a 4:3 responsive center crop of that EXACT same photo.
+        hero = Image.new("RGB", (1600, 900), (18, 28, 68))
+        d = ImageDraw.Draw(hero)
+        d.ellipse((420, 180, 1180, 740), fill=(235, 70, 130))
+        d.rectangle((620, 320, 980, 580), fill=(250, 210, 60))
+        hero_crop_4x3 = hero.crop((200, 0, 1400, 900))
+        self.assertTrue(
+            ai_director.are_visuals_duplicate(
+                ai_director.visual_signature(hero),
+                ai_director.visual_signature(hero_crop_4x3),
+            )
+        )
+
+        # Build two distinct synthetic AI images (one returned by Gemini Image, one by Flux).
+        ai_img_1 = Image.new("RGB", (800, 600), (12, 90, 70))
+        ImageDraw.Draw(ai_img_1).polygon([(50, 550), (400, 60), (750, 550)], fill=(40, 240, 180))
+        buf1 = io.BytesIO()
+        ai_img_1.save(buf1, format="PNG")
+        b64_1 = base64.b64encode(buf1.getvalue()).decode("ascii")
+
+        ai_img_2 = Image.new("RGB", (900, 700), (75, 20, 15))
+        ImageDraw.Draw(ai_img_2).rectangle((80, 80, 420, 620), fill=(255, 140, 30))
+        buf2 = io.BytesIO()
+        ai_img_2.save(buf2, format="JPEG")
+
+        os.environ["GEMINI_API_KEY"] = "secret-gem-img-key"
+        board = ai_director.build_local_storyboard(self.topic, source_images_count=1)
+        board["slides"] = board["slides"][:1]  # Total 3 slides: Cover + 1 Inner + Closer
+
+        gem_ok = self._resp({"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": b64_1}}]}}]})
+        gem_429 = self._resp({"error": {"code": 429}}, status=429)
+        flux_resp = requests.Response()
+        flux_resp.status_code = 200
+        flux_resp._content = buf2.getvalue()
+        flux_resp.headers["Content-Type"] = "image/jpeg"
+
+        with (
+            patch.object(ai_director.requests, "post", side_effect=[gem_ok, gem_429, gem_429]) as post_mock,
+            patch.object(ai_director.requests, "get", return_value=flux_resp),
+            patch.object(ai_director.time, "sleep"),
+        ):
+            slots = ai_director.populate_unique_slide_images(
+                self.topic,
+                board,
+                [{"image": hero}, {"image": hero_crop_4x3}],  # Crop must be rejected!
+                max_slides=3,
+                allow_ai_images=True,
+            )
+
+        self.assertEqual(len(slots), 3)
+        self.assertTrue(all(s is not None for s in slots))
+        self.assertEqual(slots[0]["origin"], "source")
+        self.assertTrue(slots[1]["origin"].startswith("gemini:"))
+        self.assertEqual(slots[2]["origin"], "flux")
+        for call in post_mock.call_args_list:
+            self.assertNotIn("secret-gem-img-key", call.args[0])
+            self.assertEqual(call.kwargs["headers"]["x-goog-api-key"], "secret-gem-img-key")
+
+    def test_article_image_stem_dedup_and_title_only_trending_tag_guard(self):
+        import news_sources as ns
+
+        parser = ns.ArticleEvidence()
+        parser.meta_images = [
+            ("og:image", "https://www.techspot.com/images/hero-1200x675.jpg"),
+            ("twitter:image", "https://www.techspot.com/images/hero-1200x630.jpg"),
+        ]
+        parser.schema_images = ["https://www.techspot.com/images/16x9/hero.webp"]
+        parser.article_images = [
+            "https://www.techspot.com/images/hero.jpg",
+            "https://www.techspot.com/images/watch-pairing.jpg",
+            "https://www.techspot.com/images/gps-run-map.jpg",
+        ]
+        ordered = ns.collect_article_images(parser, "https://www.techspot.com/news/123/")
+        self.assertEqual(
+            ordered[:3],
+            [
+                "https://www.techspot.com/images/hero-1200x675.jpg",
+                "https://www.techspot.com/images/watch-pairing.jpg",
+                "https://www.techspot.com/images/gps-run-map.jpg",
+            ],
+        )
+
+        watch_topic = {
+            "source": "TechSpot",
+            "text": "Someone finally made Samsung's Galaxy Watch 7 work with an iPhone",
+            "paragraphs": ["The developer used Claude to inspect Bluetooth logs during pairing."],
+        }
+        chosen_tag, matched = bot._resolve_trending_topic_tag(watch_topic, ["Claude"])
+        self.assertEqual(chosen_tag, "Galaxy Watch 7")
+        self.assertIn("Claude", matched)
+
 
 if __name__ == "__main__":
     unittest.main()

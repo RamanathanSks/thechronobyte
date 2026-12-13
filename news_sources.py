@@ -512,15 +512,19 @@ class ArticleEvidence(HTMLParser):
                 media_type = (attrs.get("type") or "").lower()
                 if media_type and not media_type.startswith("image/"):
                     return
-                candidate = _parse_srcset_best(attrs.get("srcset", ""))
+                candidate = _parse_srcset_best(attrs.get("srcset") or attrs.get("data-srcset", ""))
                 alt, w, h = "", None, None
             else:
-                srcset_best = _parse_srcset_best(attrs.get("srcset", ""))
+                srcset_best = _parse_srcset_best(attrs.get("srcset") or attrs.get("data-srcset", ""))
                 candidate = (
-                    attrs.get("src")
+                    attrs.get("data-full-url")
+                    or attrs.get("data-large-file")
+                    or attrs.get("data-orig-file")
+                    or attrs.get("data-original")
+                    or srcset_best
+                    or attrs.get("src")
                     or attrs.get("data-src")
                     or attrs.get("data-lazy-src")
-                    or srcset_best
                     or ""
                 ).strip()
                 if candidate.startswith("data:") and srcset_best:
@@ -790,21 +794,36 @@ def enrich_theme_from_stylesheets(theme: dict, allowed_host: str, contact: str, 
     return merged
 
 
-def collect_article_images(parser: ArticleEvidence, base_url: str, max_urls: int = 8) -> list[str]:
-    """Resolve and prioritize verified HTTPS image URLs embedded in the official article."""
+def _image_stem_key(url: str) -> str:
+    """Normalize responsive crop/format URL variants so distinct article photos rank ahead of hero crops."""
+    path = urlsplit(url).path.lower()
+    path = re.sub(r"\.(?:jpe?g|png|webp|avif)$", "", path)
+    path = re.sub(r"[-_]\d{2,4}x\d{2,4}$", "", path)
+    path = re.sub(r"/(?:16x9|4x3|1x1|3x2|2x1|\d{3,4}w?)/", "/", path)
+    return path
+
+
+def collect_article_images(parser: ArticleEvidence, base_url: str, max_urls: int = 18) -> list[str]:
+    """Resolve and prioritize distinct verified HTTPS image URLs embedded in the official article."""
     meta_rank = {"og:image:secure_url": 0, "og:image": 1, "twitter:image": 2, "twitter:image:src": 3}
     ordered_meta = [url for _, url in sorted(parser.meta_images, key=lambda pair: meta_rank.get(pair[0], 9))]
     raw_candidates = ordered_meta + parser.schema_images + parser.article_images
-    resolved: list[str] = []
-    seen: set[str] = set()
+    primary_distinct: list[str] = []
+    alternate_variants: list[str] = []
+    seen_urls: set[str] = set()
+    seen_stems: set[str] = set()
     for raw in raw_candidates:
         full_url = urljoin(base_url, raw.strip())
-        if full_url not in seen and approved_image_url(full_url):
-            seen.add(full_url)
-            resolved.append(full_url)
-            if len(resolved) >= max_urls:
-                break
-    return resolved
+        if full_url in seen_urls or not approved_image_url(full_url):
+            continue
+        seen_urls.add(full_url)
+        stem = _image_stem_key(full_url)
+        if stem not in seen_stems:
+            seen_stems.add(stem)
+            primary_distinct.append(full_url)
+        else:
+            alternate_variants.append(full_url)
+    return (primary_distinct + alternate_variants)[:max_urls]
 
 
 def is_rumor_story(title: str, source: str = "", paragraphs: list[str] | None = None) -> bool:

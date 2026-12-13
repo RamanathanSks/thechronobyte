@@ -1686,6 +1686,7 @@ def render_news_card(
     source_images: list[dict] | list[Image.Image] | None = None,
     source_theme: dict | None = None,
     storyboard: dict | None = None,
+    allow_ai_images: bool | None = None,
 ) -> Path:
     """Render a 1080x1350 viral Instagram JPEG cover themed dynamically from the source itself."""
     started = time.monotonic()
@@ -1703,7 +1704,7 @@ def render_news_card(
                 CARD_WIDTH, CARD_HEIGHT, board["style"], board.get("provider", "local"), palette["origin"], len(coerced_imgs),
             )
             docs = html_renderer.build_carousel_html_docs(
-                topic, board, palette, coerced_imgs, handle=handle, max_slides=1,
+                topic, board, palette, coerced_imgs, handle=handle, max_slides=1, allow_ai_images=allow_ai_images,
             )
             paths = html_renderer.render_html_docs_to_jpegs(docs, dest.parent, single_output_path=dest)
             return paths[0]
@@ -1738,6 +1739,7 @@ def render_news_carousel(
     source_images: list[dict] | list[Image.Image] | None = None,
     source_theme: dict | None = None,
     storyboard: dict | None = None,
+    allow_ai_images: bool | None = None,
 ) -> list[Path]:
     """Render a fresh multi-slide (2-5 cards) 1080x1350 Instagram carousel."""
     if max_slides < 2:
@@ -1746,6 +1748,7 @@ def render_news_carousel(
                 topic, Path(output_dir) / f"{stem}-01.jpg",
                 handle=handle, theme=theme, source_images=source_images,
                 source_theme=source_theme, storyboard=storyboard,
+                allow_ai_images=allow_ai_images,
             )
         ]
 
@@ -1759,7 +1762,7 @@ def render_news_carousel(
         board = _resolve_storyboard(topic, coerced_imgs, theme, storyboard, discussion_prompt=discussion_prompt)
         try:
             docs = html_renderer.build_carousel_html_docs(
-                topic, board, palette, coerced_imgs, handle=handle, max_slides=max_slides,
+                topic, board, palette, coerced_imgs, handle=handle, max_slides=max_slides, allow_ai_images=allow_ai_images,
             )
             LOGGER.info(
                 "[4/6 Card] Rendering %d-slide %dx%d HTML/CSS carousel | style=%s | director=%s | palette=%s | photos=%d",
@@ -1804,17 +1807,17 @@ def render_news_carousel(
             slide_img = _render_photo_feature_slide(
                 topic, palette, spec, seed + idx, handle, sec_title, page_blocks,
                 slide_idx=idx, total_slides=total_slides, feature_photo=extra_photos[extra_idx],
-                hero_photo=hero_photo, photo_on_bottom=(extra_idx % 2 == 1) ^ spec["flip_extra_photo"],
+                hero_photo=None, photo_on_bottom=(extra_idx % 2 == 1) ^ spec["flip_extra_photo"],
             )
         elif idx % 2 == 1 and len(page_blocks) <= 2:
             slide_img = _render_pull_quote_slide(
                 topic, palette, spec, seed + idx, handle, "HIGHLIGHT", page_blocks,
-                slide_idx=idx, total_slides=total_slides, hero_photo=hero_photo,
+                slide_idx=idx, total_slides=total_slides, hero_photo=None,
             )
         else:
             slide_img = _render_fact_grid_slide(
                 topic, palette, spec, seed + idx, handle, sec_title, page_blocks,
-                slide_idx=idx, total_slides=total_slides, hero_photo=hero_photo,
+                slide_idx=idx, total_slides=total_slides, hero_photo=None,
             )
         slide_path = out_dir / f"{stem}-{idx:02d}.jpg"
         slide_img.convert("RGB").save(slide_path, format="JPEG", quality=95, optimize=True)
@@ -1822,7 +1825,7 @@ def render_news_carousel(
 
     closing_img = _render_closing_slide(
         topic, palette, spec, seed + total_slides, handle, trailing, prompt_text,
-        total_slides=total_slides, hero_photo=hero_photo,
+        total_slides=total_slides, hero_photo=None,
     )
     closing_path = out_dir / f"{stem}-{total_slides:02d}.jpg"
     closing_img.convert("RGB").save(closing_path, format="JPEG", quality=95, optimize=True)
