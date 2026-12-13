@@ -230,9 +230,9 @@ IG_RUMOR_HOOK_TEMPLATES = (
     "⚠️ UNCONFIRMED LEAK / RUMOR · via {source} ({date_label}) ↓",
 )
 IG_THREAD_CTAS = (
-    "🔗 Clickable source link & live discussion on @thechronobyte Threads (link in bio).",
-    "🔗 Direct source link + full thread on @thechronobyte Threads (link in bio).",
-    "🔗 Tap the link in bio or follow @thechronobyte on Threads for the direct source link.",
+    "Full story via link in bio · @thechronobyte",
+    "Source link in bio · @thechronobyte",
+    "Read more via link in bio · @thechronobyte",
 )
 IG_SOURCE_HASHTAGS = {
     "OpenAI": ("#OpenAI", "#ChatGPT"),
@@ -589,7 +589,11 @@ def _pick_topic_tag(topic: dict) -> str:
         tag = "Google Gemini"
     elif re.search(r"\b(openai|chatgpt|gpt-\d\w*)\b", combined, re.I) or topic["source"] == "OpenAI":
         tag = "OpenAI"
-    elif HARDWARE_TOPIC_PATTERN.search(combined):
+    elif HARDWARE_TOPIC_PATTERN.search(combined) or re.search(
+        r"\b(laptops?|desktops?|thunderbolt|monitors?|keyboards?|motherboards?|pc\s+builds?|dock(?:ing)?)\b",
+        combined,
+        re.I,
+    ):
         tag = "AI Hardware" if re.search(r"\b(ai|machine learning)\b", combined, re.I) else "Computer Hardware"
     elif ML_TOPIC_PATTERN.search(combined):
         tag = "Machine Learning"
@@ -1285,14 +1289,52 @@ def _story_source_material(topic: dict, max_context_chars: int = 1600) -> str:
     )
 
 
+def _prepare_ai_direction(topic: dict, source_images_count: int = 0) -> dict | None:
+    """Run the unified Gemini/Groq Creative Director once per story when AI mode is active."""
+    if isinstance(topic.get("ai_direction"), dict):
+        return topic["ai_direction"]
+    if _parse_bool_env("STRICT_SOURCE_MODE", "true") == "true":
+        return None
+    if not os.getenv("GEMINI_API_KEY", "").strip() and not os.getenv("GROQ_API_KEY", "").strip():
+        return None
+    import ai_director
+
+    direction = ai_director.direct_story(topic, source_images_count=source_images_count, allow_ai=True)
+    topic["ai_direction"] = direction
+    return direction
+
+
 def generate_thread(topic: dict) -> list[str]:
-    """Generate an engaging 1- or 2-post Threads chain; optionally craft via Groq."""
+    """Generate an engaging 1- or 2-post Threads chain via Gemini AI Director, Groq, or template."""
     fallback = _build_template_thread(topic)
-    api_key = os.getenv("GROQ_API_KEY", "").strip()
-    if _parse_bool_env("STRICT_SOURCE_MODE", "true") == "true" or not api_key:
+    if _parse_bool_env("STRICT_SOURCE_MODE", "true") == "true":
         weights = [f"{_post_weight(p)}/{MAX_POST_LENGTH}" for p in fallback]
         LOGGER.info(
             "[3/6 Copy] Threads source-text template ready | parts=%d | weights=%s.",
+            len(fallback),
+            weights,
+        )
+        return fallback
+
+    direction = topic.get("ai_direction") if isinstance(topic.get("ai_direction"), dict) else None
+    if direction is None and os.getenv("GEMINI_API_KEY", "").strip():
+        direction = _prepare_ai_direction(topic, source_images_count=int(topic.get("downloaded_image_count") or 0))
+    if isinstance(direction, dict) and direction.get("threads_posts"):
+        ai_parts = direction["threads_posts"]
+        weights = [f"{_post_weight(p)}/{MAX_POST_LENGTH}" for p in ai_parts]
+        LOGGER.info(
+            "[3/6 Copy] Threads AI Director (%s) ready | parts=%d | weights=%s.",
+            direction.get("provider", "ai"),
+            len(ai_parts),
+            weights,
+        )
+        return ai_parts
+
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        weights = [f"{_post_weight(p)}/{MAX_POST_LENGTH}" for p in fallback]
+        LOGGER.info(
+            "[3/6 Copy] Threads template ready | parts=%d | weights=%s.",
             len(fallback),
             weights,
         )
@@ -1428,26 +1470,23 @@ def _build_instagram_caption_template(topic: dict) -> str:
     if is_rumor:
         sections.append("⚠️ Note: This is an unconfirmed rumor/leak — wait for official confirmation.")
 
-    points = _extract_crisp_points(topic, max_points=5)
+    points = _extract_crisp_points(topic, max_points=4)
     bullets: list[str] = []
-    swipe_cue = "👉 Swipe through the cards for the full visual breakdown."
     for pt in points:
-        trial_bullets = "\n".join(bullets + [f"▸ {pt}"])
-        candidate = "\n\n".join(sections + [trial_bullets, swipe_cue, question])
+        trial_bullets = "\n".join(bullets + [f"• {pt}"])
+        candidate = "\n\n".join(sections + [trial_bullets, question])
         if _post_weight(candidate) <= body_budget:
-            bullets.append(f"▸ {pt}")
+            bullets.append(f"• {pt}")
         elif not bullets:
-            remaining = body_budget - _post_weight("\n\n".join(sections + ["▸ ", question]))
+            remaining = body_budget - _post_weight("\n\n".join(sections + ["• ", question]))
             if remaining >= 80:
-                bullets.append(f"▸ {_shorten(pt, remaining)}")
+                bullets.append(f"• {_shorten(pt, remaining)}")
             break
         else:
             break
     if bullets:
         sections.append("\n".join(bullets))
 
-    if len(points) >= 2 and _post_weight("\n\n".join(sections + [swipe_cue, question])) <= body_budget:
-        sections.append(swipe_cue)
     if _post_weight("\n\n".join(sections + [question])) <= body_budget:
         sections.append(question)
     body = _shorten("\n\n".join(sections), body_budget)
@@ -1455,13 +1494,44 @@ def _build_instagram_caption_template(topic: dict) -> str:
 
 
 def generate_instagram_caption(topic: dict) -> str:
-    """Generate an Instagram feed caption pairing with the multi-card 1080x1350 carousel."""
+    """Generate an Instagram feed caption via Gemini AI Director, Groq, or clean fallback."""
     fallback = _build_instagram_caption_template(topic)
-    api_key = os.getenv("GROQ_API_KEY", "").strip()
-    if _parse_bool_env("STRICT_SOURCE_MODE", "true") == "true" or not api_key:
+    if _parse_bool_env("STRICT_SOURCE_MODE", "true") == "true":
         first_line = fallback.splitlines()[0] if fallback else ""
         LOGGER.info(
             "[3/6 Copy] Instagram source-text caption ready | hook=%d/125 chars | total=%d/%d.",
+            len(first_line),
+            len(fallback),
+            MAX_IG_CAPTION_LENGTH,
+        )
+        return fallback
+
+    direction = topic.get("ai_direction") if isinstance(topic.get("ai_direction"), dict) else None
+    if direction is None and os.getenv("GEMINI_API_KEY", "").strip():
+        direction = _prepare_ai_direction(topic, source_images_count=int(topic.get("downloaded_image_count") or 0))
+    if isinstance(direction, dict) and direction.get("ig_caption"):
+        footer = _instagram_footer(topic)
+        body_budget = min(
+            IG_BODY_TARGET_LENGTH,
+            MAX_IG_CAPTION_LENGTH - _post_weight(f"\n\n{footer}"),
+        )
+        body = _shorten(direction["ig_caption"], body_budget)
+        caption = _shorten(f"{body}\n\n{footer}", MAX_IG_CAPTION_LENGTH)
+        first_line = caption.splitlines()[0] if caption else ""
+        LOGGER.info(
+            "[3/6 Copy] Instagram AI Director (%s) caption ready | hook=%d/125 chars | total=%d/%d.",
+            direction.get("provider", "ai"),
+            len(first_line),
+            len(caption),
+            MAX_IG_CAPTION_LENGTH,
+        )
+        return caption
+
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        first_line = fallback.splitlines()[0] if fallback else ""
+        LOGGER.info(
+            "[3/6 Copy] Instagram template caption ready | hook=%d/125 chars | total=%d/%d.",
             len(first_line),
             len(fallback),
             MAX_IG_CAPTION_LENGTH,
@@ -2510,11 +2580,22 @@ def _log_pipeline_config(dry_run: str, enable_threads: str, enable_instagram: st
     """Log non-secret runtime configuration at startup so every run is self-explanatory."""
     threads_creds = bool(os.getenv("THREADS_USER_ID", "").strip() and os.getenv("THREADS_ACCESS_TOKEN", "").strip())
     ig_creds = bool(os.getenv("IG_USER_ID", "").strip() and os.getenv("IG_ACCESS_TOKEN", "").strip())
+    gemini_enabled = bool(os.getenv("GEMINI_API_KEY", "").strip())
     groq_enabled = bool(os.getenv("GROQ_API_KEY", "").strip())
+    strict_mode = os.getenv("STRICT_SOURCE_MODE", "true").strip().lower() == "true"
+    ai_label = (
+        "disabled (strict source mode)"
+        if strict_mode
+        else (
+            f"Gemini ({os.getenv('GEMINI_MODEL', 'gemini-2.5-flash')})"
+            if gemini_enabled
+            else (f"Groq ({GROQ_MODEL})" if groq_enabled else "local viral storyboard (no AI key)")
+        )
+    )
     gh_actions = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
     LOGGER.info(
         "[0/6 Config] mode=%s | Threads=%s (creds=%s) | Instagram=%s (creds=%s) | "
-        "lookback=%sh | meta_guard=%s (min_gap=%sh, caps=T:%s/IG:%s) | Groq=%s | image_host=%s | github_actions=%s",
+        "lookback=%sh | meta_guard=%s (min_gap=%sh, caps=T:%s/IG:%s) | AI=%s | renderer=%s | image_host=%s | github_actions=%s",
         "DRY_RUN (preview only)" if dry_run == "true" else "LIVE",
         "ON" if enable_threads == "true" else "OFF",
         "present" if threads_creds else "missing",
@@ -2525,7 +2606,8 @@ def _log_pipeline_config(dry_run: str, enable_threads: str, enable_instagram: st
         os.getenv("MIN_POST_INTERVAL_HOURS", "0") or "0",
         os.getenv("MAX_THREADS_POSTS_PER_24H", "meta") or "meta",
         os.getenv("MAX_IG_POSTS_PER_24H", "meta") or "meta",
-        f"enabled ({GROQ_MODEL})" if groq_enabled else "disabled (template mode)",
+        ai_label,
+        os.getenv("CARD_RENDERER", "auto"),
         _describe_image_host(),
         "yes" if gh_actions else "no",
     )
@@ -2617,6 +2699,7 @@ def main(argv: list[str] | None = None) -> int:
             _prepare_source_theme(topic, contact=contact)
             source_images = _prepare_source_images(topic, contact=contact)
             topic["downloaded_image_count"] = len(source_images)
+            _prepare_ai_direction(topic, source_images_count=len(source_images))
             target = Path(args[1])
             slides = render_news_carousel(
                 topic,
@@ -2666,9 +2749,6 @@ def main(argv: list[str] | None = None) -> int:
             LOGGER.info("Pipeline completed in %.2fs (no qualifying story).", time.monotonic() - started)
             return 0
 
-        posts = generate_thread(topic) if enable_threads == "true" else []
-        topic_tag = topic.get("topic_tag") or _pick_topic_tag(topic)
-        ig_caption = generate_instagram_caption(topic) if enable_instagram == "true" else ""
         if enable_instagram == "true":
             contact = _contact_label()
             _prepare_source_theme(topic, contact=contact)
@@ -2676,6 +2756,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             source_images = []
         topic["downloaded_image_count"] = len(source_images)
+        _prepare_ai_direction(topic, source_images_count=len(source_images))
+
+        posts = generate_thread(topic) if enable_threads == "true" else []
+        topic_tag = topic.get("topic_tag") or _pick_topic_tag(topic)
+        ig_caption = generate_instagram_caption(topic) if enable_instagram == "true" else ""
 
         if dry_run == "true":
             slides: list[Path] = []
@@ -2790,6 +2875,7 @@ def _format_runtime_error(error: Exception) -> str:
             os.getenv("IG_ACCESS_TOKEN", "").strip(),
             os.getenv("IMGBB_API_KEY", "").strip(),
             os.getenv("GITHUB_TOKEN", "").strip(),
+            os.getenv("GEMINI_API_KEY", "").strip(),
             os.getenv("GROQ_API_KEY", "").strip(),
         )
         suffix = f" ({detail})" if detail else ""

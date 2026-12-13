@@ -4,6 +4,7 @@ import colorsys
 import hashlib
 import logging
 import math
+import os
 from pathlib import Path
 import random
 import re
@@ -11,6 +12,9 @@ import time
 import unicodedata
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, ImageStat
+
+import ai_director
+import html_renderer
 
 LOGGER = logging.getLogger(__name__)
 
@@ -1642,6 +1646,38 @@ def _paginate_inner_blocks(blocks: list[str], max_mid_slides: int, has_extra_pho
     return mid_pages, blocks[idx : idx + 1]
 
 
+def _should_use_html_renderer(theme: str | None) -> bool:
+    """Use the modern HTML5/CSS3 Chrome engine unless Pillow or a legacy Pillow theme is requested."""
+    mode = os.getenv("CARD_RENDERER", "auto").strip().lower()
+    if mode == "pillow":
+        return False
+    if mode != "chrome" and theme in set(CARD_THEMES) | set(_THEME_ALIASES):
+        return False
+    return html_renderer.find_chromium_binary() is not None
+
+
+def _resolve_storyboard(
+    topic: dict,
+    coerced_imgs: list[dict],
+    theme: str | None,
+    storyboard: dict | None,
+    discussion_prompt: str | None = None,
+) -> dict:
+    raw = storyboard if isinstance(storyboard, dict) else topic.get("ai_direction")
+    if isinstance(raw, dict) and raw.get("cover") and raw.get("style"):
+        resolved = {**raw}
+    else:
+        resolved = ai_director.build_local_storyboard(topic, source_images_count=len(coerced_imgs))
+    override_style = theme if theme in ai_director.VIRAL_STYLES else os.getenv("CARD_STYLE", "").strip().lower()
+    if override_style in ai_director.VIRAL_STYLES:
+        resolved["style"] = override_style
+    if discussion_prompt and isinstance(resolved.get("closer"), dict) and resolved.get("provider") == "local":
+        cleaned_prompt = discussion_prompt.replace("👇", "").strip()
+        if cleaned_prompt and len(cleaned_prompt) <= 120:
+            resolved["closer"] = {**resolved["closer"], "question": cleaned_prompt}
+    return resolved
+
+
 def render_news_card(
     topic: dict,
     output_path: str | Path,
@@ -1649,25 +1685,42 @@ def render_news_card(
     theme: str | None = None,
     source_images: list[dict] | list[Image.Image] | None = None,
     source_theme: dict | None = None,
+    storyboard: dict | None = None,
 ) -> Path:
-    """Render a 1080x1350 editorial JPEG card themed dynamically from the source itself."""
+    """Render a 1080x1350 viral Instagram JPEG cover themed dynamically from the source itself."""
     started = time.monotonic()
     coerced_imgs = _coerce_source_images(source_images, topic)
     live_theme = source_theme if source_theme is not None else topic.get("source_theme")
     seed = _topic_seed(topic)
     palette = _resolve_live_palette(coerced_imgs, live_theme, seed)
+    dest = Path(output_path)
+
+    if _should_use_html_renderer(theme):
+        board = _resolve_storyboard(topic, coerced_imgs, theme, storyboard)
+        try:
+            LOGGER.info(
+                "[4/6 Card] Rendering %dx%d HTML/CSS cover | style=%s | director=%s | palette=%s | photos=%d",
+                CARD_WIDTH, CARD_HEIGHT, board["style"], board.get("provider", "local"), palette["origin"], len(coerced_imgs),
+            )
+            docs = html_renderer.build_carousel_html_docs(
+                topic, board, palette, coerced_imgs, handle=handle, max_slides=1,
+            )
+            paths = html_renderer.render_html_docs_to_jpegs(docs, dest.parent, single_output_path=dest)
+            return paths[0]
+        except Exception as error:
+            LOGGER.warning("[4/6 Card] HTML/CSS Chrome render failed (%s); falling back to Pillow.", type(error).__name__)
+
     spec = _compose_post_template(topic, coerced_imgs, live_theme, seed, explicit_theme=theme)
     blocks = _build_body_blocks(topic, max_blocks=4, split_long=True, target_chars=210)
     deck, _ = _short_cover_deck(blocks, max_chars=165)
 
     LOGGER.info(
-        "[4/6 Card] Rendering %dx%d JPEG | layout=%s (%s) | palette=%s | dark=%s | font=%s | frame=%s | motif=%s | photos=%d",
+        "[4/6 Card] Rendering %dx%d Pillow JPEG | layout=%s (%s) | palette=%s | dark=%s | font=%s | frame=%s | motif=%s | photos=%d",
         CARD_WIDTH, CARD_HEIGHT, spec["layout"], spec["mode"], palette["origin"],
         spec["dark_mode"], spec["headline_font"], spec["frame_style"], spec["motif"], len(coerced_imgs),
     )
 
     canvas = _render_cover(topic, palette, spec, seed, handle, coerced_imgs, deck, total_slides=1)
-    dest = Path(output_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(dest, format="JPEG", quality=95, optimize=True)
     LOGGER.info("[4/6 Card] Saved JPEG %s (%.1f KB, %.2fs)", dest, dest.stat().st_size / 1024.0, time.monotonic() - started)
@@ -1684,13 +1737,15 @@ def render_news_carousel(
     discussion_prompt: str | None = None,
     source_images: list[dict] | list[Image.Image] | None = None,
     source_theme: dict | None = None,
+    storyboard: dict | None = None,
 ) -> list[Path]:
-    """Render a dynamic multi-slide (2-5 cards) 1080x1350 Instagram carousel themed from the source."""
+    """Render a fresh multi-slide (2-5 cards) 1080x1350 Instagram carousel."""
     if max_slides < 2:
         return [
             render_news_card(
                 topic, Path(output_dir) / f"{stem}-01.jpg",
-                handle=handle, theme=theme, source_images=source_images, source_theme=source_theme,
+                handle=handle, theme=theme, source_images=source_images,
+                source_theme=source_theme, storyboard=storyboard,
             )
         ]
 
@@ -1699,6 +1754,21 @@ def render_news_carousel(
     live_theme = source_theme if source_theme is not None else topic.get("source_theme")
     seed = _topic_seed(topic)
     palette = _resolve_live_palette(coerced_imgs, live_theme, seed)
+
+    if _should_use_html_renderer(theme):
+        board = _resolve_storyboard(topic, coerced_imgs, theme, storyboard, discussion_prompt=discussion_prompt)
+        try:
+            docs = html_renderer.build_carousel_html_docs(
+                topic, board, palette, coerced_imgs, handle=handle, max_slides=max_slides,
+            )
+            LOGGER.info(
+                "[4/6 Card] Rendering %d-slide %dx%d HTML/CSS carousel | style=%s | director=%s | palette=%s | photos=%d",
+                len(docs), CARD_WIDTH, CARD_HEIGHT, board["style"], board.get("provider", "local"), palette["origin"], len(coerced_imgs),
+            )
+            return html_renderer.render_html_docs_to_jpegs(docs, output_dir, stem=stem)
+        except Exception as error:
+            LOGGER.warning("[4/6 Card] HTML/CSS Chrome carousel failed (%s); falling back to Pillow.", type(error).__name__)
+
     spec = _compose_post_template(topic, coerced_imgs, live_theme, seed, explicit_theme=theme)
 
     all_blocks = _build_body_blocks(topic, max_blocks=14, split_long=True, target_chars=230)
