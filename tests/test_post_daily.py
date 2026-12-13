@@ -967,6 +967,179 @@ class DailyThreadsPostTests(unittest.TestCase):
         self.assertEqual(tag, "iPhone 18 Pro")
         self.assertEqual(matched, ["iPhone 18 Pro"])
 
+    def test_meta_publish_guards_honor_live_quota_safety_cap_cooldown_and_429(self):
+        self.credentials()
+        os.environ.update({
+            "IG_USER_ID": "17841400001234",
+            "IG_ACCESS_TOKEN": "secret-ig-tok",
+            "MIN_POST_INTERVAL_HOURS": "6",
+            "MAX_THREADS_POSTS_PER_24H": "6",
+            "MAX_IG_POSTS_PER_24H": "3",
+        })
+        now = datetime(2026, 12, 5, 15, 30, tzinfo=timezone.utc)
+        old_post_iso = (now - timedelta(hours=11)).isoformat()
+        recent_post_iso = (now - timedelta(hours=2, minutes=30)).isoformat()
+
+        # 1) Threads allowed when under Meta quota, under safety cap, and past 6h cooldown.
+        with patch.object(
+            bot.requests,
+            "get",
+            side_effect=[
+                self.response({"data": [{"quota_usage": 2, "config": {"quota_total": 250, "quota_duration": 86400}}]}),
+                self.response({"data": [{"id": "t-prev", "timestamp": old_post_iso}]}),
+            ],
+        ) as get:
+            allowed, reason = bot._check_threads_publish_guard(2, now=now)
+        self.assertTrue(allowed)
+        self.assertEqual(reason, "OK")
+        self.assertIn("/threads_publishing_limit", get.call_args_list[0].args[0])
+        self.assertEqual(get.call_args_list[0].kwargs["params"], {"fields": "quota_usage,config"})
+
+        # 2) Threads blocked when 2-part post would exceed Meta's dynamic quota_total.
+        with patch.object(
+            bot.requests,
+            "get",
+            return_value=self.response({"data": [{"quota_usage": 249, "config": {"quota_total": 250, "quota_duration": 86400}}]}),
+        ):
+            allowed, reason = bot._check_threads_publish_guard(2, now=now)
+        self.assertFalse(allowed)
+        self.assertIn("Meta 24h publishing limit reached", reason)
+
+        # 3) Threads blocked when 2-part post would exceed conservative 24h safety cap.
+        with patch.object(
+            bot.requests,
+            "get",
+            return_value=self.response({"data": [{"quota_usage": 5, "config": {"quota_total": 250, "quota_duration": 86400}}]}),
+        ):
+            allowed, reason = bot._check_threads_publish_guard(2, now=now)
+        self.assertFalse(allowed)
+        self.assertIn("24h safety cap reached", reason)
+
+        # 4) Instagram blocked dynamically when Meta reports quota_usage == quota_total (50).
+        with patch.object(
+            bot.requests,
+            "get",
+            return_value=self.response({"data": [{"quota_usage": 50, "config": {"quota_total": 50, "quota_duration": 86400}}]}),
+        ) as get:
+            allowed, reason = bot._check_instagram_publish_guard(now=now)
+        self.assertFalse(allowed)
+        self.assertIn("Meta 24h publishing limit reached", reason)
+        self.assertIn("/content_publishing_limit", get.call_args.args[0])
+
+        # 5) Instagram blocked by 6h cooldown when a delayed morning run posted 2.5h ago.
+        with patch.object(
+            bot.requests,
+            "get",
+            side_effect=[
+                self.response({"data": [{"quota_usage": 1, "config": {"quota_total": 100, "quota_duration": 86400}}]}),
+                self.response({"data": [{"id": "ig-prev", "timestamp": recent_post_iso}]}),
+            ],
+        ):
+            allowed, reason = bot._check_instagram_publish_guard(now=now)
+        self.assertFalse(allowed)
+        self.assertIn("cooldown active", reason)
+
+        # 6) HTTP 429 or Meta rate-limit error code immediately blocks without attempting publish.
+        with patch.object(
+            bot.requests,
+            "get",
+            return_value=self.response({"error": {"code": 4, "message": "Application request limit reached"}}, status=429),
+        ) as get:
+            allowed, reason = bot._check_instagram_publish_guard(now=now)
+        self.assertFalse(allowed)
+        self.assertIn("Meta rate limit active", reason)
+        get.assert_called_once()
+
+    def test_main_live_skips_gracefully_with_exit_zero_when_meta_guard_blocks(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            summary_file = Path(tmpdir) / "summary.md"
+            os.environ.update({
+                "DRY_RUN": "false",
+                "ENABLE_THREADS": "true",
+                "ENABLE_INSTAGRAM": "true",
+                "CHECK_META_LIMITS": "true",
+                "MIN_POST_INTERVAL_HOURS": "6",
+                "GITHUB_STEP_SUMMARY": str(summary_file),
+            })
+            with (
+                patch.object(bot, "get_topic_of_the_day", return_value=self.topic),
+                patch.object(bot, "_check_threads_publish_guard", return_value=(False, "cooldown active (2.0h ago)")),
+                patch.object(bot, "_check_instagram_publish_guard", return_value=(True, "OK")),
+                patch.object(bot, "publish_thread") as pub_t,
+                patch.object(bot, "publish_instagram_card", return_value="ig-ok-1") as pub_ig,
+            ):
+                rc = bot.main([])
+            self.assertEqual(rc, 0)
+            pub_t.assert_not_called()
+            pub_ig.assert_called_once()
+            summary = summary_file.read_text(encoding="utf-8")
+            self.assertIn("Skipped (cooldown active (2.0h ago))", summary)
+            self.assertIn("Published (media ID `ig-ok-1`)", summary)
+
+            with (
+                patch.object(bot, "get_topic_of_the_day", return_value=self.topic),
+                patch.object(bot, "_check_threads_publish_guard", return_value=(False, "Meta 24h publishing limit reached")),
+                patch.object(bot, "_check_instagram_publish_guard", return_value=(False, "24h safety cap reached")),
+                patch.object(bot, "publish_thread") as pub_t,
+                patch.object(bot, "publish_instagram_card") as pub_ig,
+            ):
+                rc = bot.main([])
+            self.assertEqual(rc, 0)
+            pub_t.assert_not_called()
+            pub_ig.assert_not_called()
+
+    def test_cross_outlet_dedup_and_publisher_variety(self):
+        recent = [
+            "more details below\n\n▸ mass production reportedly starts next year.\n\n💬 real or hype?",
+            "👀 [rumor] macrumors: apple reportedly testing variable aperture camera lens for iphone 18 pro\n\n▸ details",
+        ]
+        # Same story covered by 9to5Mac under different wording -> caught as duplicate.
+        self.assertTrue(
+            bot._is_duplicate_story("Report: iPhone 18 Pro could feature variable aperture camera lens", recent)
+        )
+        # Distinct story about the same product -> allowed.
+        self.assertFalse(
+            bot._is_duplicate_story("iPhone 18 Pro tipped to pack silicon carbon 5500mAh battery", recent)
+        )
+        # Identifies last posted publisher even when recent[0] is Part 2 reply.
+        last_src = bot._extract_last_posted_source(recent, {"MacRumors", "9to5Mac", "IGN", "NVIDIA"})
+        self.assertEqual(last_src, "macrumors")
+
+        t0 = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        mac_story = {"source": "MacRumors", "published": t0}
+        ign_fresh = {"source": "IGN", "published": t0 - timedelta(hours=3)}
+        ign_stale = {"source": "IGN", "published": t0 - timedelta(hours=18)}
+        self.assertTrue(bot._is_better_verified_story(ign_fresh, mac_story, last_src))
+        self.assertFalse(bot._is_better_verified_story(mac_story, ign_fresh, last_src))
+        self.assertFalse(bot._is_better_verified_story(ign_stale, mac_story, last_src))
+
+    def test_prune_old_github_media_deletes_expired_cards_only(self):
+        now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        listing = [
+            {"name": "20261115-aaaa1111-01.jpg", "path": "cards/20261115-aaaa1111-01.jpg", "sha": "sha-old"},
+            {"name": "20261202-bbbb2222-01.jpg", "path": "cards/20261202-bbbb2222-01.jpg", "sha": "sha-new"},
+            {"name": ".keep", "path": "cards/.keep", "sha": "sha-keep"},
+        ]
+        with (
+            patch.object(bot.requests, "get", return_value=self.response(listing)),
+            patch.object(bot.requests, "delete", return_value=self.response({}, status=200)) as delete,
+        ):
+            deleted = bot._prune_old_github_media("RamanathanSks/thechronobyte", "gh-tok", keep_days=14, now=now)
+        self.assertEqual(deleted, 1)
+        delete.assert_called_once()
+        self.assertTrue(delete.call_args.args[0].endswith("/contents/cards/20261115-aaaa1111-01.jpg"))
+        self.assertEqual(delete.call_args.kwargs["json"]["sha"], "sha-old")
+        self.assertEqual(delete.call_args.kwargs["json"]["branch"], bot.IG_MEDIA_BRANCH)
+
+    def test_extract_story_entities_skips_headline_verbs_and_keeps_brands(self):
+        entities = bot._extract_story_entities({
+            "text": "Production Delay Leaves Apple With Little Time for iPhone 18",
+        })
+        self.assertIn("iPhone 18", entities)
+        self.assertIn("Apple", entities)
+        self.assertNotIn("Leaves Apple", entities)
+        self.assertNotIn("Production Delay", entities)
+
 
 if __name__ == "__main__":
     unittest.main()

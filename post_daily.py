@@ -88,6 +88,10 @@ MEDIA_THUMBNAIL_TAG = "{http://search.yahoo.com/mrss/}thumbnail"
 HTTP_TIMEOUT = (5, 20)  # Connect and read timeouts, in seconds.
 PUBLISH_HTTP_TIMEOUT = (10, 60)  # Meta publish endpoints frequently take 20-40s.
 IG_CAROUSEL_ITEM_DELAY = 1.5  # Gentle pacing between child containers reduces Meta spam heuristics.
+META_RATE_LIMIT_CODES = frozenset({4, 17, 32, 613})  # Official Meta Graph/Threads rate-limit codes.
+DEFAULT_THREADS_QUOTA_TOTAL = 250  # Meta Threads API documented 24h post ceiling.
+DEFAULT_IG_QUOTA_TOTAL = 50  # Conservative fallback if Instagram config omits quota_total (50 or 100).
+MAX_GITHUB_MEDIA_PRUNE_PER_RUN = 15  # Cap deletes per run so cleanup stays fast & API-friendly.
 URL_PATTERN = re.compile(r"https?://\S+|\b(?:[\w-]+\.)+[a-z]{2,}(?:/\S*)?", re.I)
 USER_ID_PATTERN = re.compile(r"^(?:me|\d{1,30})$")
 VALID_REPLY_CONTROLS = frozenset({
@@ -530,6 +534,17 @@ _ENTITY_STOPWORDS = frozenset({
     "official", "news", "video", "game", "games", "version", "release", "features",
     "support", "india", "global", "world", "ways", "watch", "together", "makes",
     "pro", "max", "ultra", "plus", "air", "mini", "lite", "edition", "series", "model",
+    "leaves", "gives", "takes", "gets", "hits", "drops", "shows", "brings", "sets",
+    "adds", "runs", "goes", "keeps", "holds", "wants", "needs", "faces", "wins", "loses",
+    "production", "delay", "delays", "little", "time", "still", "even", "big", "huge",
+})
+_DEDUP_STOPWORDS = _ENTITY_STOPWORDS | frozenset({
+    "ai", "tech", "app", "apps", "rumor", "rumors", "rumoured", "rumored", "leak", "leaks",
+    "leaked", "reportedly", "according", "story", "details", "shared", "full", "read",
+    "would", "should", "have", "has", "are", "was", "were", "been", "being", "its", "not",
+    "but", "out", "all", "can", "get", "getting", "one", "two", "make", "making", "year",
+    "years", "like", "than", "then", "also", "very", "much", "some", "such", "only", "back",
+    "feature", "confirm", "confirms", "confirmed", "unconfirmed", "via", "breaking", "scoop",
 })
 _PR_FLUFF_PATTERN = re.compile(
     r"\b(a global leader in|reinforces (?:our|its) commitment|as part of (?:our|its) vision|"
@@ -623,10 +638,10 @@ def _extract_story_entities(topic: dict, max_entities: int = 4) -> list[str]:
             seen.add(term.lower())
             found.append(term)
     for match in re.finditer(r"\b[A-Z][A-Za-z0-9]+(?:\s+[A-Z][A-Za-z0-9]+)?\b", title):
-        term = " ".join(match.group(0).split())
-        words = term.lower().split()
-        if len(term) < 3 or any(w in _ENTITY_STOPWORDS for w in words):
+        kept_words = [w for w in match.group(0).split() if len(w) >= 3 and w.lower() not in _ENTITY_STOPWORDS]
+        if not kept_words:
             continue
+        term = " ".join(kept_words)
         if any(term.lower() in existing.lower() for existing in found):
             continue
         if term.lower() not in seen:
@@ -708,7 +723,7 @@ def _fetch_recent_thread_texts() -> list[str]:
     try:
         resp = requests.get(
             f"{THREADS_API_BASE}/{user_id}/threads",
-            params={"fields": "id,text", "limit": "20"},
+            params={"fields": "id,text,timestamp", "limit": "40"},
             headers={"Authorization": f"Bearer {access_token}"},
             timeout=HTTP_TIMEOUT,
         )
@@ -729,6 +744,68 @@ def _fetch_recent_thread_texts() -> list[str]:
     except (requests.RequestException, ValueError, KeyError, TypeError) as error:
         LOGGER.warning("Could not fetch recent Threads posts for deduplication (%s); continuing.", type(error).__name__)
         return []
+
+
+def _story_keywords(text: str) -> set[str]:
+    """Extract distinctive lowercase headline tokens for cross-outlet deduplication."""
+    tokens = re.findall(r"[a-z0-9]{2,}", text.lower())
+    return {
+        tok
+        for tok in tokens
+        if tok not in _DEDUP_STOPWORDS and (len(tok) >= 3 or any(ch.isdigit() for ch in tok))
+    }
+
+
+def _is_duplicate_story(title: str, recent_texts: list[str]) -> bool:
+    """Detect both exact headline reposts and same-story coverage from another outlet."""
+    title_low = title.lower().strip()
+    if not title_low or not recent_texts:
+        return False
+    cand_kw = _story_keywords(title_low)
+    for prev in recent_texts:
+        if title_low in prev:
+            return True
+        if len(cand_kw) < 3:
+            continue
+        first_line = prev.splitlines()[0] if prev else ""
+        prev_kw = _story_keywords(first_line)
+        if len(prev_kw) < 3:
+            continue
+        overlap = cand_kw & prev_kw
+        if (
+            len(overlap) >= 3
+            and len(overlap) / min(len(cand_kw), len(prev_kw)) >= 0.55
+            and len(overlap) / len(cand_kw) >= 0.50
+        ):
+            return True
+    return False
+
+
+def _extract_last_posted_source(recent_texts: list[str], known_sources: set[str]) -> str | None:
+    """Identify the publisher of the most recent Threads story for morning/evening variety."""
+    if not recent_texts or not known_sources:
+        return None
+    ordered_sources = sorted(known_sources, key=len, reverse=True)
+    for prev in recent_texts[:3]:
+        first_line = prev.splitlines()[0] if prev else ""
+        for src in ordered_sources:
+            if re.search(rf"(?<!\w){re.escape(src.lower())}(?!\w)", first_line):
+                return src.lower()
+    return None
+
+
+def _is_better_verified_story(candidate: dict, current: dict | None, last_source: str | None) -> bool:
+    """Rank verified stories by freshness while preferring publisher variety over back-to-back repeats."""
+    if current is None:
+        return True
+    if last_source:
+        cand_same = candidate["source"].lower() == last_source
+        curr_same = current["source"].lower() == last_source
+        if curr_same and not cand_same and (current["published"] - candidate["published"]) <= timedelta(hours=12):
+            return True
+        if cand_same and not curr_same and (candidate["published"] - current["published"]) <= timedelta(hours=12):
+            return False
+    return candidate["published"] > current["published"]
 
 
 def _fetch_article_paragraphs(url: str, allowed_host: str, contact: str) -> list[str]:
@@ -938,12 +1015,15 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
         )
 
     recent_texts = _fetch_recent_thread_texts()
+    last_source = _extract_last_posted_source(recent_texts, {cfg[0] for cfg in NEWS_FEEDS})
+    if last_source:
+        LOGGER.info("[Dedup] Last Threads post publisher=%r (will prefer variety within 12h).", last_source)
     topic = None
     checked = 0
     max_checks = 8 if len(NEWS_FEEDS) > 5 else 5
     for candidate in ranked:
-        if any(candidate["text"].lower() in prev for prev in recent_texts):
-            LOGGER.info("[Dedup] Skipping already-posted story on Threads: %s", candidate["text"])
+        if _is_duplicate_story(candidate["text"], recent_texts):
+            LOGGER.info("[Dedup] Skipping already-posted or cross-outlet duplicate story: %s", candidate["text"])
             continue
         if checked >= max_checks:
             break  # Keep API time bounded; never publish unchecked candidates.
@@ -962,8 +1042,8 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
         )
         candidate["topic_tag"] = _pick_topic_tag(candidate)
         candidate["discussion_prompt"] = _pick_discussion_question(candidate)
-        if topic is None or candidate["published"] > topic["published"]:
-            topic = candidate  # Rank by confirmed publication, not a feed update.
+        if _is_better_verified_story(candidate, topic, last_source):
+            topic = candidate  # Rank by confirmed publication + gentle publisher variety.
     if topic is None:
         LOGGER.info("No unposted story passed the original-source checks; skipping today.")
         return None
@@ -1795,6 +1875,78 @@ def _upload_to_github_media(card_path: Path, repo: str, token: str) -> str:
     return raw_url
 
 
+def _prune_old_github_media(
+    repo: str,
+    token: str,
+    *,
+    keep_days: int = 14,
+    now: datetime | None = None,
+    max_deletes: int = MAX_GITHUB_MEDIA_PRUNE_PER_RUN,
+) -> int:
+    """Best-effort cleanup of transient ig-media cards older than keep_days to keep the repo lean."""
+    if keep_days <= 0 or not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        return 0
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+    }
+    resp = requests.get(
+        f"{GITHUB_API_BASE}/repos/{repo}/contents/cards",
+        params={"ref": IG_MEDIA_BRANCH},
+        headers=headers,
+        timeout=HTTP_TIMEOUT,
+    )
+    if resp.status_code == 404:
+        return 0
+    resp.raise_for_status()
+    entries = resp.json()
+    if not isinstance(entries, list):
+        return 0
+
+    cutoff_date = (now or datetime.now(timezone.utc)).date() - timedelta(days=keep_days)
+    deleted = 0
+    for item in entries:
+        if deleted >= max_deletes:
+            break
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        match = re.match(r"^(\d{8})-[A-Za-z0-9_.-]+\.(?:jpg|jpeg|png)$", name, re.I)
+        if not match:
+            continue
+        try:
+            file_date = datetime.strptime(match.group(1), "%Y%m%d").date()
+        except ValueError:
+            continue
+        if file_date >= cutoff_date:
+            continue
+        path = str(item.get("path") or "").strip()
+        sha = str(item.get("sha") or "").strip()
+        if not path or not sha:
+            continue
+        del_resp = requests.delete(
+            f"{GITHUB_API_BASE}/repos/{repo}/contents/{path}",
+            headers=headers,
+            json={
+                "message": f"Prune expired Instagram card {name}",
+                "sha": sha,
+                "branch": IG_MEDIA_BRANCH,
+            },
+            timeout=HTTP_TIMEOUT,
+        )
+        if del_resp.status_code in {200, 204, 404}:
+            deleted += 1
+    if deleted:
+        LOGGER.info(
+            "[5/6 Host] Pruned %d expired card(s) older than %d day(s) from %s@%s.",
+            deleted,
+            keep_days,
+            repo,
+            IG_MEDIA_BRANCH,
+        )
+    return deleted
+
+
 def _resolve_card_image_url(card_path: Path) -> str:
     """Provide a public HTTPS URL for a rendered card via IG_IMAGE_URL, ImgBB, or GitHub."""
     explicit_url = os.getenv("IG_IMAGE_URL", "").strip()
@@ -2089,6 +2241,20 @@ def publish_instagram_card(topic: dict, caption: str, source_images: list[dict] 
     permalink = _fetch_instagram_permalink(media_id)
     if permalink:
         LOGGER.info("[6/6 Instagram] Live post permalink: %s", permalink)
+    retention_days = _parse_nonneg_int_env("IG_MEDIA_RETENTION_DAYS", 0)
+    gh_token = os.getenv("GITHUB_TOKEN", "").strip()
+    gh_repo = os.getenv("GITHUB_REPOSITORY", "").strip()
+    if (
+        retention_days > 0
+        and gh_token
+        and gh_repo
+        and not explicit_single_url
+        and not os.getenv("IMGBB_API_KEY", "").strip()
+    ):
+        try:
+            _prune_old_github_media(gh_repo, gh_token, keep_days=retention_days)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            LOGGER.warning("[5/6 Host] Skipped ig-media cleanup (%s).", type(error).__name__)
     return media_id
 
 
@@ -2097,6 +2263,224 @@ def _parse_bool_env(name: str, default: str) -> str:
     if value not in {"true", "false"}:
         raise ValueError(f"{name} must be 'true' or 'false'.")
     return value
+
+
+def _parse_nonneg_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise ValueError(f"{name} must be a non-negative integer.") from error
+    if value < 0:
+        raise ValueError(f"{name} must be a non-negative integer.")
+    return value
+
+
+def _parse_nonneg_float_env(name: str, default: float) -> float:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError as error:
+        raise ValueError(f"{name} must be a non-negative number.") from error
+    if value < 0:
+        raise ValueError(f"{name} must be a non-negative number.")
+    return value
+
+
+def _should_check_meta_limits() -> bool:
+    """Enable live Meta quota + spacing checks when explicitly configured."""
+    if _parse_bool_env("CHECK_META_LIMITS", "false") == "true":
+        return True
+    return any(
+        os.getenv(name, "").strip()
+        for name in ("MIN_POST_INTERVAL_HOURS", "MAX_THREADS_POSTS_PER_24H", "MAX_IG_POSTS_PER_24H")
+    )
+
+
+def _is_meta_rate_limit_response(resp: requests.Response) -> bool:
+    """Detect HTTP 429 or Meta Graph/Threads rate-limit & anti-spam error codes."""
+    if resp.status_code == 429:
+        return True
+    try:
+        err = resp.json().get("error") or {}
+    except ValueError:
+        return False
+    code = err.get("code")
+    subcode = err.get("error_subcode")
+    return code in META_RATE_LIMIT_CODES or subcode == 2207051
+
+
+def _check_platform_publish_guard(
+    *,
+    platform: str,
+    user_id: str,
+    access_token: str,
+    limit_url: str,
+    recent_url: str,
+    needed_slots: int,
+    default_meta_total: int,
+    user_cap_24h: int,
+    min_interval_hours: float,
+    now: datetime | None = None,
+) -> tuple[bool, str]:
+    """Query Meta's live 24h publishing quota and recent post timestamp before publishing."""
+    now = now or datetime.now(timezone.utc)
+    headers = {"Authorization": f"Bearer {access_token}"}
+    needed = max(1, needed_slots)
+
+    # 1) Official Meta 24h publishing quota check (always honors Meta's dynamic quota_total).
+    try:
+        limit_resp = requests.get(
+            limit_url,
+            params={"fields": "quota_usage,config"},
+            headers=headers,
+            timeout=HTTP_TIMEOUT,
+        )
+        if _is_meta_rate_limit_response(limit_resp):
+            LOGGER.warning(
+                "[RateGuard] %s blocked: Meta rate-limit response on quota endpoint (HTTP %s).",
+                platform,
+                limit_resp.status_code,
+            )
+            return False, f"Meta rate limit active (HTTP {limit_resp.status_code})"
+        if limit_resp.status_code == 200:
+            payload = limit_resp.json()
+            entry: dict = {}
+            if isinstance(payload, dict):
+                data = payload.get("data")
+                if isinstance(data, list) and data and isinstance(data[0], dict):
+                    entry = data[0]
+                elif "quota_usage" in payload or "config" in payload:
+                    entry = payload
+            if "quota_usage" in entry:
+                quota_usage = int(entry.get("quota_usage") or 0)
+                config = entry.get("config") if isinstance(entry.get("config"), dict) else {}
+                meta_total = int(config.get("quota_total") or default_meta_total)
+                quota_duration_h = max(1, int(config.get("quota_duration") or 86400) // 3600)
+                effective_cap = min(meta_total, user_cap_24h) if user_cap_24h > 0 else meta_total
+                LOGGER.info(
+                    "[RateGuard] %s live Meta quota: usage=%d/%d (remaining=%d, window=%dh, needed=%d, effective_cap=%d)",
+                    platform,
+                    quota_usage,
+                    meta_total,
+                    max(0, meta_total - quota_usage),
+                    quota_duration_h,
+                    needed,
+                    effective_cap,
+                )
+                if quota_usage + needed > meta_total:
+                    reason = f"Meta 24h publishing limit reached ({quota_usage}/{meta_total}, need {needed})"
+                    LOGGER.warning("[RateGuard] %s skipped: %s.", platform, reason)
+                    return False, reason
+                if quota_usage + needed > effective_cap:
+                    reason = f"24h safety cap reached ({quota_usage}/{effective_cap}; Meta limit={meta_total})"
+                    LOGGER.info("[RateGuard] %s skipped: %s.", platform, reason)
+                    return False, reason
+            else:
+                LOGGER.warning(
+                    "[RateGuard] %s quota response lacked quota_usage field; continuing with spacing check.",
+                    platform,
+                )
+        else:
+            LOGGER.warning(
+                "[RateGuard] Could not read %s Meta quota (HTTP %s); continuing with spacing check.",
+                platform,
+                limit_resp.status_code,
+            )
+    except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+        LOGGER.warning(
+            "[RateGuard] %s quota check error (%s); continuing with spacing check.",
+            platform,
+            type(error).__name__,
+        )
+
+    # 2) Minimum spacing guard (prevents back-to-back bursts when GitHub cron jitters).
+    if min_interval_hours > 0:
+        try:
+            recent_resp = requests.get(
+                recent_url,
+                params={"fields": "id,timestamp", "limit": "1"},
+                headers=headers,
+                timeout=HTTP_TIMEOUT,
+            )
+            if _is_meta_rate_limit_response(recent_resp):
+                LOGGER.warning(
+                    "[RateGuard] %s blocked: Meta rate-limit response on recent-posts endpoint (HTTP %s).",
+                    platform,
+                    recent_resp.status_code,
+                )
+                return False, f"Meta rate limit active (HTTP {recent_resp.status_code})"
+            if recent_resp.status_code == 200:
+                items = (recent_resp.json() or {}).get("data") or []
+                if items and isinstance(items[0], dict) and items[0].get("timestamp"):
+                    last_ts = parse_date(str(items[0]["timestamp"]))
+                    elapsed_h = (now - last_ts).total_seconds() / 3600.0
+                    LOGGER.info(
+                        "[RateGuard] %s last post %.2fh ago (min_interval=%.1fh).",
+                        platform,
+                        elapsed_h,
+                        min_interval_hours,
+                    )
+                    if elapsed_h < min_interval_hours:
+                        remaining_h = max(0.0, min_interval_hours - elapsed_h)
+                        reason = (
+                            f"cooldown active (last post {max(0.0, elapsed_h):.1f}h ago "
+                            f"< {min_interval_hours:.1f}h min; {remaining_h:.1f}h left)"
+                        )
+                        LOGGER.info("[RateGuard] %s skipped: %s.", platform, reason)
+                        return False, reason
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            LOGGER.warning(
+                "[RateGuard] %s spacing check error (%s); continuing.",
+                platform,
+                type(error).__name__,
+            )
+
+    return True, "OK"
+
+
+def _check_threads_publish_guard(posts_count: int, now: datetime | None = None) -> tuple[bool, str]:
+    """Verify Threads live Meta 24h quota and cooldown spacing before publishing."""
+    user_id = os.getenv("THREADS_USER_ID", "").strip()
+    access_token = os.getenv("THREADS_ACCESS_TOKEN", "").strip()
+    if not user_id or not access_token or not USER_ID_PATTERN.match(user_id):
+        return True, "Credentials check deferred to publisher"
+    return _check_platform_publish_guard(
+        platform="Threads",
+        user_id=user_id,
+        access_token=access_token,
+        limit_url=f"{THREADS_API_BASE}/{user_id}/threads_publishing_limit",
+        recent_url=f"{THREADS_API_BASE}/{user_id}/threads",
+        needed_slots=max(1, posts_count),
+        default_meta_total=DEFAULT_THREADS_QUOTA_TOTAL,
+        user_cap_24h=_parse_nonneg_int_env("MAX_THREADS_POSTS_PER_24H", 0),
+        min_interval_hours=_parse_nonneg_float_env("MIN_POST_INTERVAL_HOURS", 0.0),
+        now=now,
+    )
+
+
+def _check_instagram_publish_guard(now: datetime | None = None) -> tuple[bool, str]:
+    """Verify Instagram live Meta 24h quota and cooldown spacing before publishing."""
+    user_id = os.getenv("IG_USER_ID", "").strip()
+    access_token = os.getenv("IG_ACCESS_TOKEN", "").strip()
+    if not user_id or not access_token or not USER_ID_PATTERN.match(user_id):
+        return True, "Credentials check deferred to publisher"
+    return _check_platform_publish_guard(
+        platform="Instagram",
+        user_id=user_id,
+        access_token=access_token,
+        limit_url=f"{INSTAGRAM_API_BASE}/{user_id}/content_publishing_limit",
+        recent_url=f"{INSTAGRAM_API_BASE}/{user_id}/media",
+        needed_slots=1,
+        default_meta_total=DEFAULT_IG_QUOTA_TOTAL,
+        user_cap_24h=_parse_nonneg_int_env("MAX_IG_POSTS_PER_24H", 0),
+        min_interval_hours=_parse_nonneg_float_env("MIN_POST_INTERVAL_HOURS", 0.0),
+        now=now,
+    )
 
 
 def _configure_logging() -> None:
@@ -2130,13 +2514,17 @@ def _log_pipeline_config(dry_run: str, enable_threads: str, enable_instagram: st
     gh_actions = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
     LOGGER.info(
         "[0/6 Config] mode=%s | Threads=%s (creds=%s) | Instagram=%s (creds=%s) | "
-        "lookback=%sh | Groq=%s | image_host=%s | github_actions=%s",
+        "lookback=%sh | meta_guard=%s (min_gap=%sh, caps=T:%s/IG:%s) | Groq=%s | image_host=%s | github_actions=%s",
         "DRY_RUN (preview only)" if dry_run == "true" else "LIVE",
         "ON" if enable_threads == "true" else "OFF",
         "present" if threads_creds else "missing",
         "ON" if enable_instagram == "true" else "OFF",
         "present" if ig_creds else "missing",
         os.getenv("MAX_NEWS_AGE_HOURS", "72"),
+        "ON" if _should_check_meta_limits() else "OFF",
+        os.getenv("MIN_POST_INTERVAL_HOURS", "0") or "0",
+        os.getenv("MAX_THREADS_POSTS_PER_24H", "meta") or "meta",
+        os.getenv("MAX_IG_POSTS_PER_24H", "meta") or "meta",
         f"enabled ({GROQ_MODEL})" if groq_enabled else "disabled (template mode)",
         _describe_image_host(),
         "yes" if gh_actions else "no",
@@ -2335,32 +2723,41 @@ def main(argv: list[str] | None = None) -> int:
         errors = 0
         threads_status = "Disabled"
         ig_status = "Disabled"
+        check_limits = _should_check_meta_limits()
         if enable_threads == "true":
-            try:
-                post_ids = publish_thread(posts, topic["source_url"], topic_tag=topic_tag)
-                threads_status = f"Published (`{', '.join(post_ids)}`)"
-                LOGGER.info(
-                    "Posted successfully to Threads (%s part(s), root ID: %s, topic: %s).",
-                    len(post_ids),
-                    post_ids[0],
-                    topic_tag,
-                )
-            except (requests.RequestException, ValueError) as error:
-                detail = _format_runtime_error(error)
-                threads_status = f"Failed ({detail})"
-                LOGGER.error("Threads publish failed: %s", detail)
-                errors += 1
+            allowed, guard_reason = _check_threads_publish_guard(len(posts)) if check_limits else (True, "OK")
+            if not allowed:
+                threads_status = f"Skipped ({guard_reason})"
+            else:
+                try:
+                    post_ids = publish_thread(posts, topic["source_url"], topic_tag=topic_tag)
+                    threads_status = f"Published (`{', '.join(post_ids)}`)"
+                    LOGGER.info(
+                        "Posted successfully to Threads (%s part(s), root ID: %s, topic: %s).",
+                        len(post_ids),
+                        post_ids[0],
+                        topic_tag,
+                    )
+                except (requests.RequestException, ValueError) as error:
+                    detail = _format_runtime_error(error)
+                    threads_status = f"Failed ({detail})"
+                    LOGGER.error("Threads publish failed: %s", detail)
+                    errors += 1
 
         if enable_instagram == "true":
-            try:
-                ig_id = publish_instagram_card(topic, ig_caption, source_images=source_images)
-                ig_status = f"Published (media ID `{ig_id}`)"
-                LOGGER.info("Posted successfully to Instagram (media ID: %s).", ig_id)
-            except (requests.RequestException, ValueError) as error:
-                detail = _format_runtime_error(error)
-                ig_status = f"Failed ({detail})"
-                LOGGER.error("Instagram publish failed: %s", detail)
-                errors += 1
+            allowed, guard_reason = _check_instagram_publish_guard() if check_limits else (True, "OK")
+            if not allowed:
+                ig_status = f"Skipped ({guard_reason})"
+            else:
+                try:
+                    ig_id = publish_instagram_card(topic, ig_caption, source_images=source_images)
+                    ig_status = f"Published (media ID `{ig_id}`)"
+                    LOGGER.info("Posted successfully to Instagram (media ID: %s).", ig_id)
+                except (requests.RequestException, ValueError) as error:
+                    detail = _format_runtime_error(error)
+                    ig_status = f"Failed ({detail})"
+                    LOGGER.error("Instagram publish failed: %s", detail)
+                    errors += 1
 
         elapsed = time.monotonic() - started
         _write_github_step_summary(
