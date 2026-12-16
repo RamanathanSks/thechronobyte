@@ -66,7 +66,8 @@ _BANNED_CLICHES = (
 
 _URL_RE = re.compile(r"https?://\S+|\b(?:[\w-]+\.)+(?:com|org|net|io|ai|co|dev|gov|edu|gg)\b", re.I)
 _STAT_RE = re.compile(
-    r"(?:US\$|AU\$|CA\$|USD|INR|EUR|GBP|[₹$€£])\s*\d[\d,.]*(?:\s*(?:million|billion|M|B|K))?\b"
+    r"(?:US\$|AU\$|CA\$|USD|INR|EUR|GBP|[₹$€£])\s*\d[\d,.]*(?:\s*(?:million|billion|trillion|M|B|K))?\b"
+    r"|\b\d+(?:\.\d+)?\s*(?:million|billion|trillion)\b"
     r"|\b\d+(?:\.\d+)?\s*(?:x|×|%|GB|TB|MB|GHz|MHz|kHz|Hz|fps|ms|mAh|nm|mm|W|MP|hrs?|hours?|mins?|minutes?)\b"
     r"|\b\d{1,3}(?:,\d{3})+\+?",
     re.I,
@@ -181,8 +182,11 @@ def _auto_highlight_headline(headline: str) -> str:
         match = pattern.search(clean)
         if match:
             s, e = match.span()
-            if e - s <= max(24, int(len(clean) * 0.45)):
-                return f"{clean[:s]}=={clean[s:e]}=={clean[e:]}"
+            seg = clean[s:e].strip()
+            if seg and len(seg) <= max(24, int(len(clean) * 0.45)):
+                s_adj = clean.find(seg, s, e)
+                e_adj = s_adj + len(seg)
+                return f"{clean[:s_adj]}=={seg}=={clean[e_adj:]}"
     words = clean.split()
     if len(words) >= 4:
         # Highlight the punchy closing 2 words when no stat/entity matched.

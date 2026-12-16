@@ -107,7 +107,7 @@ def _estimate_word_timings(text: str, total_duration: float, start_offset: float
     return result
 
 
-def _synthesize_edge_tts(text: str, voice_vibe: str, out_mp3: Path, rate_str: str = "+10%") -> list[dict[str, Any]]:
+def _synthesize_edge_tts(text: str, voice_vibe: str, out_mp3: Path, rate_str: str = "-14%") -> list[dict[str, Any]]:
     import edge_tts
 
     voice = EDGE_VOICES.get(voice_vibe, EDGE_VOICES["energetic_male"])
@@ -140,7 +140,7 @@ def _synthesize_gemini_tts(text: str, voice_vibe: str, api_key: str, out_wav: Pa
             "x-goog-api-key": api_key,
         },
         json={
-            "contents": [{"parts": [{"text": f"Speak briskly, warmly, and clearly like a modern tech creator: {text}"}]}],
+            "contents": [{"parts": [{"text": f"Speak calmly, warmly, and at a relaxed, unhurried conversational pace like a thoughtful tech explainer: {text}"}]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
@@ -259,7 +259,7 @@ def synthesize_voiceover_and_timings(
         if provider_used == "offline_silent":
             try:
                 raw_mp3 = work_dir / "voice_edge.mp3"
-                word_timings = _synthesize_edge_tts(full_text, voice_vibe, raw_mp3, rate_str="+10%")
+                word_timings = _synthesize_edge_tts(full_text, voice_vibe, raw_mp3, rate_str="-14%")
                 duration = _convert_to_wav48(ffmpeg_bin, raw_mp3, voice_wav)
                 if not word_timings:
                     word_timings = _estimate_word_timings(full_text, duration)
@@ -268,15 +268,15 @@ def synthesize_voiceover_and_timings(
                 LOGGER.warning("[Reel Audio] edge-tts unavailable (%s); falling back to timed silent bed.", type(error).__name__)
 
     if not voice_wav.is_file():
-        # Offline/test fallback: proportional ~1-min silent voice track + deterministic word timings.
-        w_cnt = len(full_text.split()) if full_text else 38
-        duration = round(max(14.5, min(60.0, w_cnt / 2.75)), 2)
+        # Offline/test fallback: calm ~45s pacing (~2.25 words/sec) + deterministic word timings.
+        w_cnt = len(full_text.split()) if full_text else 36
+        duration = round(max(14.5, min(52.0, w_cnt / 2.25)), 2)
         n_samples = int(duration * SAMPLE_RATE)
         _write_stereo_wav(voice_wav, [0.0] * n_samples, [0.0] * n_samples)
         word_timings = _estimate_word_timings(full_text or "Tech update preview", duration - 0.6)
 
-    # Add a sleek 0.85s tail so the closing interactive card breathes cleanly before looping.
-    final_duration = round(max(12.0, min(72.0, duration + 0.85)), 3)
+    # Add a calm 0.90s breath at the end so the interactive closer settles cleanly before looping.
+    final_duration = round(max(12.0, min(58.0, duration + 0.90)), 3)
     beat_windows = _compute_beat_windows(beats, word_timings, final_duration)
 
     LOGGER.info(
@@ -446,15 +446,15 @@ def synthesize_sfx_wav(
     add_sub_drop(0.0, dur_s=0.22, amp=0.45, f0=130.0, f1=44.0)
     add_whoosh(0.05, span_s=0.14, amp=0.26)
 
-    # Scene cut transitions across all beats (supports both 5-beat & 8-beat Reels).
-    num_beat_idx = 4 if len(beat_windows) >= 7 else 2
+    # Scene cut transitions across all beats (supports 5, 6, and 8-beat Reels).
+    num_beat_idx = 3 if len(beat_windows) == 6 else (4 if len(beat_windows) >= 7 else 2)
     for b_idx in range(1, len(beat_windows)):
         cut_t = beat_windows[b_idx][0]
-        add_whoosh(cut_t, span_s=0.22, amp=0.30, pan=(-0.25 if b_idx % 2 else 0.25))
+        add_whoosh(cut_t, span_s=0.22, amp=0.28, pan=(-0.25 if b_idx % 2 else 0.25))
         if b_idx == num_beat_idx:
             # Big Numbers / Stat slam: deep sub-bass drop.
-            add_sub_drop(cut_t, dur_s=0.34, amp=0.54, f0=112.0, f1=34.0)
-        elif len(beat_windows) >= 7 and b_idx == len(beat_windows) - 2:
+            add_sub_drop(cut_t, dur_s=0.34, amp=0.52, f0=112.0, f1=34.0)
+        elif len(beat_windows) >= 6 and b_idx == len(beat_windows) - 2:
             # Reality Check / Catch beat: subtle single alert chime.
             add_chime(cut_t + 0.04, (523.25,), amp=0.16)
         elif b_idx == len(beat_windows) - 1:

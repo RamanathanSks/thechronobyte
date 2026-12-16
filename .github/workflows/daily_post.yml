@@ -1,4 +1,4 @@
-name: Twice-daily tech, gaming & space news (Threads & Instagram)
+sname: Twice-daily tech, gaming & space news (Threads & Instagram)
 
 on:
   schedule:
@@ -12,7 +12,7 @@ on:
         required: true
         default: true
       ig_format:
-        description: 'Instagram format (auto = Morning Carousel + Evening 1-min AI Reel)'
+        description: 'Instagram format (auto = Morning Carousel + Evening 45s AI Reel)'
         type: choice
         required: true
         default: 'auto'
@@ -72,7 +72,7 @@ jobs:
           STRICT_SOURCE_MODE: 'false' # Gemini AI Creative Director crafts fresh per-post layouts & human copy grounded in verified facts.
           CARD_RENDERER: 'auto'       # Uses pre-installed headless Chrome for bespoke HTML5/CSS3 viral IG carousels & Reel HUDs.
           ENABLE_AI_IMAGES: 'true'    # Fills slides/beats lacking distinct source photos with 100% story-relatable AI visuals (0 duplicate images).
-          IG_POST_FORMAT: ${{ github.event_name == 'workflow_dispatch' && inputs.ig_format != 'auto' && inputs.ig_format || 'alternate' }} # Morning = Carousel, Evening = 1-min AI Reel.
+          IG_POST_FORMAT: ${{ github.event_name == 'workflow_dispatch' && inputs.ig_format != 'auto' && inputs.ig_format || 'alternate' }} # Morning = Carousel, Evening = 45s AI Reel.
           # Live Meta quota + spacing guards (prevents back-to-back bursts when GitHub cron jitters).
           CHECK_META_LIMITS: 'true'
           MIN_POST_INTERVAL_HOURS: ${{ github.event_name == 'schedule' && '6' || '0' }}
