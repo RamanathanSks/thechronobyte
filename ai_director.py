@@ -238,14 +238,24 @@ def _collect_clean_facts(topic: dict) -> list[str]:
     title_low = _clean_line(topic.get("text", "")).lower()
     facts: list[str] = []
     seen: set[str] = set()
+    # Ignore synthetic pricing/compliance disclaimers or caption credits injected in metadata blocks.
+    skip_re = re.compile(
+        r"^(?:announced price\b|retail price\b|price context\b|image credits?\b|photo credit\b|source checked\b)|not a live retail(?:er)? quote",
+        re.I,
+    )
+    # Protect common abbreviations (U.S., U.K., Dr., Inc., vs., etc.) from breaking sentence splits.
+    abbr_re = re.compile(r"\b(?:U\.S|U\.K|U\.N|E\.U|Dr|Mr|Mrs|Ms|St|Jr|Sr|Inc|Corp|Ltd|Co|vs|No|Fig|Approx|Est)\.", re.I)
     for block in raw:
         cleaned = _strip_first_person_pr(_clean_line(block), source)
         cleaned = re.sub(r"\s*(?:\[\u2026\]|\[\.\.\.\]|…)$", "", cleaned).strip()
-        if len(cleaned) < 28 or cleaned.lower() == title_low:
+        if len(cleaned) < 28 or cleaned.lower() == title_low or skip_re.search(cleaned):
             continue
-        for sent in re.split(r"(?<=[.!?])\s+", cleaned):
-            s = sent.strip()
-            if len(s) < 28 or s.lower()[:48] in seen:
+        protected = abbr_re.sub(lambda m: m.group(0).replace(".", "\u0000"), cleaned)
+        for sent in re.split(r"(?<=[.!?])\s+", protected):
+            s = sent.replace("\u0000", ".").strip()
+            if len(s) < 34 or s.lower()[:48] in seen or skip_re.search(s):
+                continue
+            if len(s.split()) < 6:
                 continue
             seen.add(s.lower()[:48])
             facts.append(s)

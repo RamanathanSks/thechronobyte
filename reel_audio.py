@@ -1,0 +1,504 @@
+"""Audio engine for 15-second Instagram Reels: neural TTS + word timestamps + synth BGM + SFX.
+
+100% $0 free and 100% copyright-safe:
+- Voiceover: Microsoft Neural TTS via `edge-tts` (exact millisecond WordBoundary timestamps)
+  or optional Google Gemini Native Audio TTS (`gemini-2.5-flash-preview-tts`).
+- Background Music: Pure-Python procedural stereo synth beds tuned to 5 story genres.
+- Sound Effects: Beat-synced shutter impact, whip whooshes, bass stat drop, UI chime & loop riser.
+- Mastering: FFmpeg sidechain-ducked mix normalized for crystal clarity on mobile phone speakers.
+"""
+
+from __future__ import annotations
+
+from array import array
+import asyncio
+import base64
+import logging
+import math
+import os
+from pathlib import Path
+import random
+import re
+import shutil
+import subprocess
+import time
+from typing import Any
+import wave
+
+import requests
+
+LOGGER = logging.getLogger(__name__)
+
+SAMPLE_RATE = 48_000
+GEMINI_TTS_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
+
+EDGE_VOICES = {
+    "energetic_male": "en-US-AndrewMultilingualNeural",
+    "crisp_female": "en-US-AvaMultilingualNeural",
+    "british_tech": "en-GB-RyanNeural",
+    "hype_gaming": "en-US-BrianNeural",
+}
+
+GEMINI_VOICES = {
+    "energetic_male": "Puck",
+    "crisp_female": "Aoede",
+    "british_tech": "Charon",
+    "hype_gaming": "Fenrir",
+}
+
+
+def find_ffmpeg_binary() -> str | None:
+    """Locate system ffmpeg or fall back to imageio-ffmpeg's bundled binary."""
+    override = os.getenv("FFMPEG_BIN", "").strip()
+    if override and Path(override).is_file():
+        return override
+    sys_ff = shutil.which("ffmpeg")
+    if sys_ff:
+        return sys_ff
+    try:
+        import imageio_ffmpeg
+
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and Path(exe).is_file():
+            return exe
+    except Exception:
+        pass
+    return None
+
+
+def _wav_duration(path: Path) -> float:
+    with wave.open(str(path), "rb") as wf:
+        frames = wf.getnframes()
+        rate = wf.getframerate() or SAMPLE_RATE
+        return frames / float(rate)
+
+
+def _write_stereo_wav(path: Path, left: list[float], right: list[float], rate: int = SAMPLE_RATE) -> Path:
+    n = min(len(left), len(right))
+    interleaved = array("h", [0] * (n * 2))
+    for i in range(n):
+        lv = max(-0.98, min(0.98, left[i]))
+        rv = max(-0.98, min(0.98, right[i]))
+        interleaved[i * 2] = int(lv * 32767.0)
+        interleaved[i * 2 + 1] = int(rv * 32767.0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(interleaved.tobytes())
+    return path
+
+
+def _estimate_word_timings(text: str, total_duration: float, start_offset: float = 0.08) -> list[dict[str, Any]]:
+    """Estimate natural syllable-weighted word timestamps when a TTS provider omits WordBoundary events."""
+    tokens = [w for w in text.split() if w.strip()]
+    if not tokens:
+        return []
+    usable = max(0.5, total_duration - start_offset - 0.12)
+    weights = [max(1.0, len(re.sub(r"[^A-Za-z0-9]", "", w)) * 0.45 + (1.2 if w[-1] in ".!?" else 0.0)) for w in tokens]
+    total_w = sum(weights) or 1.0
+    cursor = start_offset
+    result: list[dict[str, Any]] = []
+    for tok, wt in zip(tokens, weights):
+        dur = usable * (wt / total_w)
+        result.append({"start": round(cursor, 3), "end": round(cursor + dur, 3), "word": tok})
+        cursor += dur
+    return result
+
+
+def _synthesize_edge_tts(text: str, voice_vibe: str, out_mp3: Path, rate_str: str = "+15%") -> list[dict[str, Any]]:
+    import edge_tts
+
+    voice = EDGE_VOICES.get(voice_vibe, EDGE_VOICES["energetic_male"])
+
+    async def _run() -> list[dict[str, Any]]:
+        comm = edge_tts.Communicate(text, voice, rate=rate_str, boundary="WordBoundary")
+        words: list[dict[str, Any]] = []
+        with out_mp3.open("wb") as fh:
+            async for chunk in comm.stream():
+                ctype = chunk.get("type")
+                if ctype == "audio":
+                    fh.write(chunk["data"])
+                elif ctype == "WordBoundary":
+                    start_s = float(chunk["offset"]) / 1e7
+                    dur_s = max(0.05, float(chunk["duration"]) / 1e7)
+                    w_txt = str(chunk.get("text") or "").strip()
+                    if w_txt:
+                        words.append({"start": round(start_s, 3), "end": round(start_s + dur_s, 3), "word": w_txt})
+        return words
+
+    return asyncio.run(_run())
+
+
+def _synthesize_gemini_tts(text: str, voice_vibe: str, api_key: str, out_wav: Path) -> float:
+    voice = GEMINI_VOICES.get(voice_vibe, "Puck")
+    resp = requests.post(
+        GEMINI_TTS_URL,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        json={
+            "contents": [{"parts": [{"text": f"Speak briskly, warmly, and clearly like a modern tech creator: {text}"}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
+            },
+        },
+        timeout=(10, 40),
+    )
+    resp.raise_for_status()
+    candidates = resp.json().get("candidates") or []
+    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+    for part in parts:
+        inline = part.get("inlineData") or part.get("inline_data") if isinstance(part, dict) else None
+        b64_data = inline.get("data") if isinstance(inline, dict) else None
+        if isinstance(b64_data, str) and b64_data:
+            pcm = base64.b64decode(b64_data)
+            with wave.open(str(out_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(24_000)
+                wf.writeframes(pcm)
+            return _wav_duration(out_wav)
+    raise ValueError("Gemini TTS response lacked audio inlineData.")
+
+
+def _convert_to_wav48(ffmpeg_bin: str, src: Path, dst: Path) -> float:
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-i",
+        str(src),
+        "-ar",
+        str(SAMPLE_RATE),
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s16le",
+        str(dst),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    if res.returncode != 0 or not dst.is_file():
+        raise RuntimeError(f"FFmpeg WAV conversion failed: {res.stderr[:200]}")
+    return _wav_duration(dst)
+
+
+def _compute_beat_windows(
+    beats: list[dict[str, Any]],
+    word_timings: list[dict[str, Any]],
+    total_duration: float,
+) -> list[tuple[float, float]]:
+    """Align the 5 visual scene cuts precisely onto the spoken beat boundaries."""
+    n_beats = max(1, len(beats))
+    beat_word_counts = [max(1, len(re.findall(r"[A-Za-z0-9']+", str(b.get("spoken") or "")))) for b in beats]
+    total_expected = sum(beat_word_counts) or 1
+
+    if word_timings and len(word_timings) >= n_beats:
+        boundaries = [0.0]
+        acc_words = 0
+        for b_idx in range(n_beats - 1):
+            acc_words += beat_word_counts[b_idx]
+            mapped_idx = min(
+                len(word_timings) - 1,
+                max(b_idx, int(round(acc_words * len(word_timings) / total_expected)) - 1),
+            )
+            cut_t = float(word_timings[mapped_idx]["end"]) + 0.06
+            # Enforce minimum 1.6s per beat so every scene is comfortable to read.
+            min_t = boundaries[-1] + 1.6
+            max_t = total_duration - (n_beats - 1 - b_idx) * 1.4
+            boundaries.append(round(max(min_t, min(max_t, cut_t)), 3))
+        boundaries.append(round(total_duration, 3))
+        return [(boundaries[i], boundaries[i + 1]) for i in range(n_beats)]
+
+    # Proportional fallback when no word timestamps exist.
+    boundaries = [0.0]
+    acc = 0.0
+    for cnt in beat_word_counts[:-1]:
+        acc += total_duration * (cnt / total_expected)
+        boundaries.append(round(acc, 3))
+    boundaries.append(round(total_duration, 3))
+    return [(boundaries[i], boundaries[i + 1]) for i in range(n_beats)]
+
+
+def synthesize_voiceover_and_timings(
+    reel_script: dict[str, Any],
+    work_dir: Path,
+    ffmpeg_bin: str,
+    *,
+    allow_network: bool = True,
+) -> dict[str, Any]:
+    """Synthesize energetic neural voiceover and return WAV path, exact word timings, and beat cuts."""
+    beats = reel_script.get("beats") or []
+    full_text = " ".join(str(b.get("spoken") or "").strip() for b in beats if str(b.get("spoken") or "").strip())
+    voice_vibe = str(reel_script.get("voice_vibe") or "energetic_male")
+    voice_wav = work_dir / "voice_48k.wav"
+
+    started = time.monotonic()
+    word_timings: list[dict[str, Any]] = []
+    provider_used = "offline_silent"
+    duration = 14.5
+
+    if allow_network and full_text:
+        pref = os.getenv("REEL_VOICE_PROVIDER", "edge").strip().lower()
+        gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+
+        if pref == "gemini" and gemini_key:
+            try:
+                raw_gem = work_dir / "voice_gemini.wav"
+                raw_dur = _synthesize_gemini_tts(full_text, voice_vibe, gemini_key, raw_gem)
+                duration = _convert_to_wav48(ffmpeg_bin, raw_gem, voice_wav)
+                word_timings = _estimate_word_timings(full_text, raw_dur)
+                provider_used = f"gemini-tts:{GEMINI_VOICES.get(voice_vibe, 'Puck')}"
+            except Exception as error:
+                LOGGER.warning("[Reel Audio] Gemini TTS skipped (%s); falling back to edge-tts.", type(error).__name__)
+
+        if provider_used == "offline_silent":
+            try:
+                raw_mp3 = work_dir / "voice_edge.mp3"
+                word_timings = _synthesize_edge_tts(full_text, voice_vibe, raw_mp3, rate_str="+15%")
+                duration = _convert_to_wav48(ffmpeg_bin, raw_mp3, voice_wav)
+                if not word_timings:
+                    word_timings = _estimate_word_timings(full_text, duration)
+                provider_used = f"edge-tts:{EDGE_VOICES.get(voice_vibe, 'Andrew')}"
+            except Exception as error:
+                LOGGER.warning("[Reel Audio] edge-tts unavailable (%s); falling back to timed silent bed.", type(error).__name__)
+
+    if not voice_wav.is_file():
+        # Offline/test fallback: clean 14.5s silent voice track + deterministic word timings.
+        duration = 14.5
+        n_samples = int(duration * SAMPLE_RATE)
+        _write_stereo_wav(voice_wav, [0.0] * n_samples, [0.0] * n_samples)
+        word_timings = _estimate_word_timings(full_text or "Tech update preview", duration - 0.5)
+
+    # Add a sleek 0.65s tail so Beat 5's interactive card breathes cleanly before looping.
+    final_duration = round(max(10.0, min(18.5, duration + 0.65)), 3)
+    beat_windows = _compute_beat_windows(beats, word_timings, final_duration)
+
+    LOGGER.info(
+        "[Reel Audio] Voice ready (%s) | duration=%.2fs (reel=%.2fs) | words=%d | cuts=%s | %.2fs",
+        provider_used,
+        duration,
+        final_duration,
+        len(word_timings),
+        [round(w[0], 2) for w in beat_windows],
+        time.monotonic() - started,
+    )
+    return {
+        "voice_wav": voice_wav,
+        "provider": provider_used,
+        "voice_duration": duration,
+        "total_duration": final_duration,
+        "word_timings": word_timings,
+        "beat_windows": beat_windows,
+    }
+
+
+def synthesize_bgm_wav(out_wav: Path, duration: float, mood: str = "clean_minimal", seed: int = 42) -> Path:
+    """Synthesize a clean, royalty-free stereo modern synth music bed tailored to the story genre."""
+    n = int(duration * SAMPLE_RATE)
+    left = [0.0] * n
+    right = [0.0] * n
+    rng = random.Random(seed + 17)
+
+    # Musical presets: (bpm, bass_roots_hz, chord_ratios, pluck_pattern_freqs)
+    presets: dict[str, tuple[float, tuple[float, ...], tuple[float, ...], tuple[float, ...]]] = {
+        "cyber_pulse": (118.0, (73.42, 73.42, 87.31, 65.41), (1.0, 1.5, 2.0), (293.66, 349.23, 440.0, 523.25)),
+        "dark_tension": (108.0, (65.41, 65.41, 61.74, 58.27), (1.0, 1.498, 1.782), (261.63, 311.13, 392.0, 311.13)),
+        "arcade_drive": (124.0, (82.41, 98.00, 110.0, 98.00), (1.0, 1.5, 2.0), (329.63, 392.0, 493.88, 659.25)),
+        "clean_minimal": (112.0, (87.31, 73.42, 98.00, 65.41), (1.0, 1.25, 1.5), (349.23, 440.0, 523.25, 659.25)),
+        "orbital_ambient": (96.0, (55.00, 65.41, 73.42, 55.00), (1.0, 1.5, 2.25), (220.0, 329.63, 440.0, 493.88)),
+    }
+    bpm, bass_roots, chord_ratios, plucks = presets.get(mood, presets["clean_minimal"])
+    beat_sec = 60.0 / bpm
+    step_sec = beat_sec / 2.0  # 8th-note grid
+
+    # 1) Warm stereo pad + gentle rhythmic sub-bass.
+    bar_sec = beat_sec * 4.0
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        bar_idx = int(t // bar_sec) % len(bass_roots)
+        root = bass_roots[bar_idx]
+        beat_phase = (t % beat_sec) / beat_sec
+        step_phase = (t % step_sec) / step_sec
+
+        # Smooth ducked sub-bass envelope on each beat.
+        bass_env = math.exp(-beat_phase * (3.6 if mood != "orbital_ambient" else 1.8)) * min(1.0, beat_phase * 28.0)
+        bass = math.sin(math.tau * root * t) * 0.30 + math.sin(math.tau * root * 2.0 * t) * 0.08
+        bass_sig = bass * bass_env
+
+        # Soft warm stereo fifth pad (subtle stereo detuning for studio width).
+        pad_l = 0.0
+        pad_r = 0.0
+        for ratio in chord_ratios:
+            f = root * 2.0 * ratio
+            pad_l += math.sin(math.tau * (f * 0.9985) * t)
+            pad_r += math.sin(math.tau * (f * 1.0015) * t)
+        pad_amp = 0.055 if mood != "orbital_ambient" else 0.085
+        pad_l *= pad_amp
+        pad_r *= pad_amp
+
+        # Crisp melodic pluck / marimba accent on selected 8th-note steps.
+        step_idx = int(t // step_sec)
+        pluck_sig = 0.0
+        if mood != "orbital_ambient" and (step_idx % 2 == 0 or step_idx % 8 == 5):
+            pf = plucks[step_idx % len(plucks)]
+            p_env = math.exp(-step_phase * 8.5) * min(1.0, step_phase * 60.0)
+            pluck_sig = (math.sin(math.tau * pf * t) + 0.25 * math.sin(math.tau * pf * 2.0 * t)) * p_env * 0.12
+
+        # Soft muted kick on beats 1 & 3 + airy tick on offbeats.
+        kick = 0.0
+        if mood != "orbital_ambient" and (int(t // beat_sec) % 2 == 0) and beat_phase < 0.18:
+            kt = beat_phase * beat_sec
+            k_freq = 118.0 * math.exp(-kt * 24.0) + 42.0
+            kick = math.sin(math.tau * k_freq * kt) * math.exp(-kt * 22.0) * 0.28
+
+        hat = 0.0
+        if mood in {"cyber_pulse", "dark_tension", "arcade_drive"} and (step_idx % 2 == 1) and step_phase < 0.09:
+            hat = (rng.uniform(-1.0, 1.0)) * math.exp(-step_phase * 52.0) * 0.04
+
+        fade_in = min(1.0, t / 0.25)
+        fade_out = min(1.0, max(0.0, (duration - t) / 0.45))
+        env = fade_in * fade_out
+
+        # Soft tanh saturation for warm polished sound.
+        left[i] = math.tanh((bass_sig + pad_l + pluck_sig * 0.85 + kick + hat * 0.8) * env)
+        right[i] = math.tanh((bass_sig + pad_r + pluck_sig * 1.15 + kick + hat * 1.2) * env)
+
+    return _write_stereo_wav(out_wav, left, right)
+
+
+def synthesize_sfx_wav(
+    out_wav: Path,
+    duration: float,
+    beat_windows: list[tuple[float, float]],
+    seed: int = 42,
+) -> Path:
+    """Synthesize beat-synced transition whooshes, impact shutter, stat bass drop, UI chime & loop riser."""
+    n = int(duration * SAMPLE_RATE)
+    left = [0.0] * n
+    right = [0.0] * n
+    rng = random.Random(seed + 99)
+
+    def add_whoosh(center_s: float, span_s: float = 0.24, amp: float = 0.34, pan: float = 0.0) -> None:
+        start_i = max(0, int((center_s - span_s * 0.55) * SAMPLE_RATE))
+        end_i = min(n, int((center_s + span_s * 0.45) * SAMPLE_RATE))
+        lp = 0.0
+        for idx in range(start_i, end_i):
+            u = (idx - start_i) / max(1, end_i - start_i)
+            env = math.sin(math.pi * u) ** 1.6
+            # Simple sweeping low-pass filter on white noise for crisp modern whoosh.
+            alpha = 0.04 + 0.38 * math.sin(math.pi * u)
+            lp += alpha * (rng.uniform(-1.0, 1.0) - lp)
+            sig = lp * env * amp
+            left[idx] += sig * (1.0 - max(0.0, pan))
+            right[idx] += sig * (1.0 + min(0.0, pan))
+
+    def add_sub_drop(start_s: float, dur_s: float = 0.30, amp: float = 0.52, f0: float = 105.0, f1: float = 36.0) -> None:
+        start_i = max(0, int(start_s * SAMPLE_RATE))
+        end_i = min(n, int((start_s + dur_s) * SAMPLE_RATE))
+        phase = 0.0
+        for idx in range(start_i, end_i):
+            u = (idx - start_i) / max(1, end_i - start_i)
+            freq = f1 + (f0 - f1) * math.exp(-u * 6.0)
+            phase += math.tau * freq / SAMPLE_RATE
+            env = math.exp(-u * 5.0) * min(1.0, u * 40.0)
+            sig = math.sin(phase) * env * amp
+            left[idx] += sig
+            right[idx] += sig
+
+    def add_chime(start_s: float, freqs: tuple[float, ...], amp: float = 0.22) -> None:
+        for step, freq in enumerate(freqs):
+            t0 = start_s + step * 0.075
+            start_i = max(0, int(t0 * SAMPLE_RATE))
+            end_i = min(n, int((t0 + 0.26) * SAMPLE_RATE))
+            for idx in range(start_i, end_i):
+                dt = (idx - start_i) / SAMPLE_RATE
+                env = math.exp(-dt * 14.0) * min(1.0, dt * 120.0)
+                sig = (math.sin(math.tau * freq * dt) + 0.22 * math.sin(math.tau * freq * 2.0 * dt)) * env * amp
+                left[idx] += sig
+                right[idx] += sig
+
+    # 0.00s: Punchy opening shutter/impact hit.
+    add_sub_drop(0.0, dur_s=0.22, amp=0.45, f0=130.0, f1=44.0)
+    add_whoosh(0.05, span_s=0.14, amp=0.26)
+
+    # Scene cut transitions across beats 2..5.
+    for b_idx in range(1, len(beat_windows)):
+        cut_t = beat_windows[b_idx][0]
+        add_whoosh(cut_t, span_s=0.24, amp=0.34, pan=(-0.25 if b_idx % 2 else 0.25))
+        if b_idx == 2:
+            # Beat 3 (Big Proof / Stat slam): deep sub-bass drop.
+            add_sub_drop(cut_t, dur_s=0.34, amp=0.56, f0=112.0, f1=34.0)
+        elif b_idx == len(beat_windows) - 1:
+            # Beat 5 (Interactive Vote / Pause card): crisp double UI confirmation chime.
+            add_chime(cut_t + 0.04, (659.25, 987.77), amp=0.24)
+
+    # Final 0.55s: subtle loop riser into 0.0s.
+    riser_start = max(0, int((duration - 0.55) * SAMPLE_RATE))
+    lp = 0.0
+    for idx in range(riser_start, n):
+        u = (idx - riser_start) / max(1, n - riser_start)
+        alpha = 0.03 + 0.30 * (u ** 2)
+        lp += alpha * (rng.uniform(-1.0, 1.0) - lp)
+        sig = lp * (u ** 2.2) * 0.22
+        left[idx] += sig
+        right[idx] += sig
+
+    return _write_stereo_wav(out_wav, left, right)
+
+
+def master_reel_audio(
+    ffmpeg_bin: str,
+    voice_wav: Path,
+    bgm_wav: Path,
+    sfx_wav: Path,
+    out_wav: Path,
+    duration: float,
+    *,
+    has_voice: bool = True,
+) -> Path:
+    """Mix voiceover, sidechain-ducked BGM, and beat SFX into a phone-ready mastered WAV."""
+    if has_voice:
+        filter_complex = (
+            f"[0:a]apad=whole_dur={duration:.3f},atrim=0:{duration:.3f},"
+            f"loudnorm=I=-15:TP=-1.5:LRA=9,asplit=2[v_mix][v_sc];"
+            f"[1:a]atrim=0:{duration:.3f},volume=0.34[bgm_in];"
+            f"[bgm_in][v_sc]sidechaincompress=threshold=0.02:ratio=6:attack=18:release=260[bgm_duck];"
+            f"[2:a]atrim=0:{duration:.3f},volume=0.72[sfx_in];"
+            f"[v_mix][bgm_duck][sfx_in]amix=inputs=3:duration=first:normalize=0,"
+            f"alimiter=limit=0.95[outa]"
+        )
+    else:
+        filter_complex = (
+            f"[1:a]atrim=0:{duration:.3f},volume=0.45[bgm_in];"
+            f"[2:a]atrim=0:{duration:.3f},volume=0.72[sfx_in];"
+            f"[bgm_in][sfx_in]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[outa]"
+        )
+
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-i",
+        str(voice_wav),
+        "-i",
+        str(bgm_wav),
+        "-i",
+        str(sfx_wav),
+        "-filter_complex",
+        filter_complex,
+        "-map",
+        "[outa]",
+        "-ar",
+        str(SAMPLE_RATE),
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s16le",
+        str(out_wav),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+    if res.returncode != 0 or not out_wav.is_file():
+        raise RuntimeError(f"FFmpeg audio master failed: {res.stderr[:250]}")
+    return out_wav

@@ -11,6 +11,15 @@ on:
         type: boolean
         required: true
         default: true
+      ig_format:
+        description: 'Instagram format (auto = Morning Carousel + Evening 15s AI Reel)'
+        type: choice
+        required: true
+        default: 'auto'
+        options:
+          - 'auto'
+          - 'carousel'
+          - 'reel'
 
 permissions:
   contents: write
@@ -22,7 +31,7 @@ concurrency:
 jobs:
   daily-post:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -41,6 +50,7 @@ jobs:
         env:
           ALLOW_REMOTE_FONTS: 'false'
           ENABLE_AI_IMAGES: 'false'
+          IG_POST_FORMAT: 'carousel'
         run: python -m unittest discover -s tests -v
 
       - name: Log workflow run context
@@ -48,10 +58,11 @@ jobs:
           DRY_RUN: ${{ (vars.ENABLE_THREADS_POSTING != 'true' && vars.ENABLE_INSTAGRAM_POSTING != 'true') || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
           ENABLE_THREADS: ${{ vars.ENABLE_THREADS_POSTING == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
           ENABLE_INSTAGRAM: ${{ vars.ENABLE_INSTAGRAM_POSTING == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+          IG_POST_FORMAT: ${{ github.event_name == 'workflow_dispatch' && inputs.ig_format != 'auto' && inputs.ig_format || 'alternate' }}
         run: |
           echo "Event: ${{ github.event_name }} | Ref: ${{ github.ref_name }} | SHA: ${{ github.sha }}"
           echo "Variables: ENABLE_THREADS_POSTING=${{ vars.ENABLE_THREADS_POSTING || '<unset>' }}, ENABLE_INSTAGRAM_POSTING=${{ vars.ENABLE_INSTAGRAM_POSTING || '<unset>' }}"
-          echo "Resolved mode: DRY_RUN=${DRY_RUN}, ENABLE_THREADS=${ENABLE_THREADS}, ENABLE_INSTAGRAM=${ENABLE_INSTAGRAM}"
+          echo "Resolved mode: DRY_RUN=${DRY_RUN}, ENABLE_THREADS=${ENABLE_THREADS}, ENABLE_INSTAGRAM=${ENABLE_INSTAGRAM}, IG_POST_FORMAT=${IG_POST_FORMAT}"
 
       - name: Generate or post today's news
         env:
@@ -59,14 +70,15 @@ jobs:
           PYTHONUNBUFFERED: '1'
           MAX_NEWS_AGE_HOURS: '72'
           STRICT_SOURCE_MODE: 'false' # Gemini AI Creative Director crafts fresh per-post layouts & human copy grounded in verified facts.
-          CARD_RENDERER: 'auto'       # Uses pre-installed headless Chrome for bespoke HTML5/CSS3 viral IG carousels (Pillow fallback).
-          ENABLE_AI_IMAGES: 'true'    # Fills slides lacking distinct source photos with 100% story-relatable AI visuals (0 duplicate images).
+          CARD_RENDERER: 'auto'       # Uses pre-installed headless Chrome for bespoke HTML5/CSS3 viral IG carousels & Reel HUDs.
+          ENABLE_AI_IMAGES: 'true'    # Fills slides/beats lacking distinct source photos with 100% story-relatable AI visuals (0 duplicate images).
+          IG_POST_FORMAT: ${{ github.event_name == 'workflow_dispatch' && inputs.ig_format != 'auto' && inputs.ig_format || 'alternate' }} # Morning = Carousel, Evening = 15s AI Reel.
           # Live Meta quota + spacing guards (prevents back-to-back bursts when GitHub cron jitters).
           CHECK_META_LIMITS: 'true'
           MIN_POST_INTERVAL_HOURS: ${{ github.event_name == 'schedule' && '6' || '0' }}
           MAX_THREADS_POSTS_PER_24H: '6'  # Threads official limit: 250/24h (allows 2 runs/day + cron-jitter overlap).
           MAX_IG_POSTS_PER_24H: '3'       # Instagram official limit: 50-100/24h (allows 2 runs/day + cron-jitter overlap).
-          IG_MEDIA_RETENTION_DAYS: '14'   # Auto-prune older JPEGs on ig-media branch to keep repo lean.
+          IG_MEDIA_RETENTION_DAYS: '14'   # Auto-prune older JPEGs & Reel MP4s on ig-media branch to keep repo lean.
           # Both schedules and manual runs preview unless at least one platform is enabled and dry_run is false.
           DRY_RUN: ${{ (vars.ENABLE_THREADS_POSTING != 'true' && vars.ENABLE_INSTAGRAM_POSTING != 'true') || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
           ENABLE_THREADS: ${{ vars.ENABLE_THREADS_POSTING == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}

@@ -1958,7 +1958,7 @@ def _ensure_github_media_branch(repo: str, headers: dict[str, str]) -> None:
 
 
 def _upload_to_github_media(card_path: Path, repo: str, token: str) -> str:
-    """Push a unique card JPEG to the orphan ig-media branch and return raw HTTPS URL."""
+    """Push a unique card JPEG or Reel MP4 to the orphan ig-media branch and return raw HTTPS URL."""
     started = time.monotonic()
     if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
         raise ValueError("GITHUB_REPOSITORY must be in 'owner/repo' format.")
@@ -1971,8 +1971,9 @@ def _upload_to_github_media(card_path: Path, repo: str, token: str) -> str:
     contents_url = f"{GITHUB_API_BASE}/repos/{repo}/contents/{rel_path}"
     raw_bytes = card_path.read_bytes()
     encoded = base64.b64encode(raw_bytes).decode("ascii")
+    is_video = card_path.suffix.lower() == ".mp4"
     payload: dict[str, str] = {
-        "message": f"Add Instagram card {card_path.name}",
+        "message": f"Add Instagram {'reel' if is_video else 'card'} {card_path.name}",
         "content": encoded,
         "branch": IG_MEDIA_BRANCH,
     }
@@ -1989,11 +1990,19 @@ def _upload_to_github_media(card_path: Path, repo: str, token: str) -> str:
         repo,
         IG_MEDIA_BRANCH,
     )
-    put_resp = requests.put(contents_url, headers=headers, json=payload, timeout=HTTP_TIMEOUT)
+    put_timeout = PUBLISH_HTTP_TIMEOUT if is_video else HTTP_TIMEOUT
+    put_resp = requests.put(contents_url, headers=headers, json=payload, timeout=put_timeout)
     put_resp.raise_for_status()
     raw_url = f"https://raw.githubusercontent.com/{repo}/{IG_MEDIA_BRANCH}/{rel_path}"
-    LOGGER.info("[5/6 Host] Uploaded to GitHub (HTTP %s, %.2fs); waiting 2.0s for CDN propagation -> %s", put_resp.status_code, time.monotonic() - started, raw_url)
-    time.sleep(2.0)
+    settle_s = 3.0 if is_video else 2.0
+    LOGGER.info(
+        "[5/6 Host] Uploaded to GitHub (HTTP %s, %.2fs); waiting %.1fs for CDN propagation -> %s",
+        put_resp.status_code,
+        time.monotonic() - started,
+        settle_s,
+        raw_url,
+    )
+    time.sleep(settle_s)
     return raw_url
 
 
@@ -2033,7 +2042,7 @@ def _prune_old_github_media(
         if not isinstance(item, dict):
             continue
         name = str(item.get("name") or "")
-        match = re.match(r"^(\d{8})-[A-Za-z0-9_.-]+\.(?:jpg|jpeg|png)$", name, re.I)
+        match = re.match(r"^(\d{8})-[A-Za-z0-9_.-]+\.(?:jpg|jpeg|png|mp4)$", name, re.I)
         if not match:
             continue
         try:
@@ -2090,11 +2099,37 @@ def _resolve_card_image_url(card_path: Path) -> str:
     )
 
 
+def _resolve_reel_media_urls(video_path: Path, cover_path: Path | None = None) -> tuple[str, str | None]:
+    """Provide public HTTPS URLs for a rendered Reel MP4 and optional cover JPEG."""
+    explicit_video_url = os.getenv("IG_VIDEO_URL", "").strip()
+    if explicit_video_url:
+        if not explicit_video_url.startswith("https://"):
+            raise ValueError("IG_VIDEO_URL must start with https://.")
+        explicit_cover = os.getenv("IG_COVER_URL", "").strip() or None
+        if explicit_cover and not explicit_cover.startswith("https://"):
+            raise ValueError("IG_COVER_URL must start with https://.")
+        LOGGER.info("[5/6 Host] Using explicit IG_VIDEO_URL -> %s", explicit_video_url)
+        return explicit_video_url, explicit_cover
+    gh_token = os.getenv("GITHUB_TOKEN", "").strip()
+    repo = os.getenv("GITHUB_REPOSITORY", "").strip()
+    if gh_token and repo:
+        video_url = _upload_to_github_media(video_path, repo, gh_token)
+        cover_url = _upload_to_github_media(cover_path, repo, gh_token) if (cover_path and cover_path.is_file()) else None
+        return video_url, cover_url
+    raise ValueError(
+        "Instagram Reels posting requires a public HTTPS video host: set IG_VIDEO_URL "
+        "or run in GitHub Actions with GITHUB_TOKEN and GITHUB_REPOSITORY."
+    )
+
+
 def _create_instagram_container(
     user_id: str,
     access_token: str,
     payload: dict[str, str],
     label: str,
+    *,
+    max_attempts: int = 10,
+    delay_seconds: float = 3.0,
 ) -> str:
     """Create one Instagram Graph API media container, wait until FINISHED, and return its ID."""
     container_resp = requests.post(
@@ -2111,8 +2146,8 @@ def _create_instagram_container(
     _wait_for_container(
         str(creation_id),
         access_token,
-        max_attempts=10,
-        delay_seconds=3.0,
+        max_attempts=max_attempts,
+        delay_seconds=delay_seconds,
         base_url=INSTAGRAM_API_BASE,
         fields="status_code,status",
         platform="Instagram",
@@ -2307,6 +2342,50 @@ def post_instagram_carousel(image_urls: list[str], caption: str) -> str:
     return _publish_instagram_container(user_id, access_token, parent_id, caption=caption)
 
 
+def post_instagram_reel(
+    video_url: str,
+    caption: str,
+    *,
+    cover_url: str | None = None,
+    share_to_feed: bool = True,
+) -> str:
+    """Publish a 9:16 MP4 Instagram Reel via Meta Graph API (media_type=REELS)."""
+    if not video_url.startswith("https://"):
+        raise ValueError("Instagram Reel video_url must be a public HTTPS URL.")
+    if cover_url and not cover_url.startswith("https://"):
+        raise ValueError("Instagram Reel cover_url must be a public HTTPS URL.")
+    if not caption.strip() or _post_weight(caption) > MAX_IG_CAPTION_LENGTH:
+        raise ValueError("Instagram caption must be non-empty and within 2,200 characters.")
+    user_id, access_token = _require_instagram_credentials()
+
+    payload: dict[str, str] = {
+        "media_type": "REELS",
+        "video_url": video_url,
+        "caption": caption,
+        "share_to_feed": "true" if share_to_feed else "false",
+    }
+    if cover_url:
+        payload["cover_url"] = cover_url
+
+    LOGGER.info(
+        "[6/6 Instagram] Creating REELS container | endpoint=%s/%s/media | caption=%d/%d chars | video_url=%s",
+        INSTAGRAM_API_BASE,
+        user_id,
+        len(caption),
+        MAX_IG_CAPTION_LENGTH,
+        video_url,
+    )
+    creation_id = _create_instagram_container(
+        user_id,
+        access_token,
+        payload,
+        label="REEL",
+        max_attempts=18,
+        delay_seconds=4.0,
+    )
+    return _publish_instagram_container(user_id, access_token, creation_id, caption=caption)
+
+
 def _fetch_instagram_permalink(media_id: str) -> str | None:
     """Best-effort lookup of the published Instagram permalink for operator logs."""
     access_token = os.getenv("IG_ACCESS_TOKEN", "").strip()
@@ -2339,6 +2418,64 @@ def _should_allow_ai_images() -> bool:
     if os.getenv("ALLOW_REMOTE_FONTS", "true").strip().lower() == "false":
         return False
     return len(NEWS_FEEDS) > 5
+
+
+def _should_allow_network_tts() -> bool:
+    """Enable neural Edge/Gemini TTS in live/CLI runs while staying strictly offline in unit tests."""
+    raw = os.getenv("ENABLE_REEL_TTS", "").strip().lower()
+    if raw in {"true", "false"}:
+        return raw == "true"
+    if os.getenv("ALLOW_REMOTE_FONTS", "true").strip().lower() == "false":
+        return False
+    return len(NEWS_FEEDS) > 5
+
+
+def _resolve_ig_post_format(now: datetime | None = None) -> str:
+    """Resolve Instagram format: 'carousel', 'reel', or 'alternate' (morning carousel / evening 15s Reel)."""
+    raw = os.getenv("IG_POST_FORMAT", "carousel").strip().lower() or "carousel"
+    if raw in {"carousel", "reel"}:
+        return raw
+    if raw == "alternate":
+        utc_now = now or datetime.now(timezone.utc)
+        return "carousel" if utc_now.hour < 12 else "reel"
+    raise ValueError("IG_POST_FORMAT must be 'carousel', 'reel', or 'alternate'.")
+
+
+def _prepare_reel_direction(topic: dict, *, allow_ai: bool | None = None) -> dict:
+    """Generate and attach a validated 5-beat 15s Reel script on topic['reel_script']."""
+    import reel_director
+
+    strict_mode = _parse_bool_env("STRICT_SOURCE_MODE", "true") == "true"
+    use_ai = (not strict_mode) if allow_ai is None else allow_ai
+    script = reel_director.direct_reel(topic, allow_ai=use_ai)
+    topic["reel_script"] = script
+    return script
+
+
+def generate_instagram_reel_caption(topic: dict, reel_script: dict | None = None) -> str:
+    """Generate a Reel-native Instagram caption (preferring Reel Director copy when available)."""
+    script = reel_script if isinstance(reel_script, dict) else topic.get("reel_script")
+    if (
+        isinstance(script, dict)
+        and script.get("ig_caption")
+        and _parse_bool_env("STRICT_SOURCE_MODE", "true") != "true"
+    ):
+        footer = _instagram_footer(topic)
+        body_budget = min(
+            IG_BODY_TARGET_LENGTH,
+            MAX_IG_CAPTION_LENGTH - _post_weight(f"\n\n{footer}"),
+        )
+        body = _shorten(str(script["ig_caption"]), body_budget)
+        caption = _shorten(f"{body}\n\n{footer}", MAX_IG_CAPTION_LENGTH)
+        LOGGER.info(
+            "[3/6 Copy] Instagram Reel Director (%s) caption ready | total=%d/%d.",
+            script.get("provider", "ai"),
+            len(caption),
+            MAX_IG_CAPTION_LENGTH,
+        )
+        return caption
+    fallback = generate_instagram_caption(topic)
+    return re.sub(r"—\s*swipe\s*↓", "— watch till the end ↓", fallback, flags=re.I)
 
 
 def publish_instagram_card(topic: dict, caption: str, source_images: list[dict] | None = None) -> str:
@@ -2387,6 +2524,50 @@ def publish_instagram_card(topic: dict, caption: str, source_images: list[dict] 
         and not explicit_single_url
         and not os.getenv("IMGBB_API_KEY", "").strip()
     ):
+        try:
+            _prune_old_github_media(gh_repo, gh_token, keep_days=retention_days)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            LOGGER.warning("[5/6 Host] Skipped ig-media cleanup (%s).", type(error).__name__)
+    return media_id
+
+
+def publish_instagram_reel(topic: dict, caption: str, source_images: list[dict] | None = None) -> str:
+    """Render a 15-second 1080x1920 interactive Reel MP4 + cover, upload to HTTPS host, and publish."""
+    import reel_renderer
+
+    contact = _contact_label()
+    _prepare_source_theme(topic, contact=contact)
+    if source_images is None:
+        source_images = _prepare_source_images(topic, contact=contact)
+    script = topic.get("reel_script") if isinstance(topic.get("reel_script"), dict) else _prepare_reel_direction(topic)
+
+    slug = hashlib.sha256(topic["source_url"].encode("utf-8")).hexdigest()[:8]
+    stem = f"{topic['published']:%Y%m%d}-{slug}-reel"
+    explicit_video_url = os.getenv("IG_VIDEO_URL", "").strip()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        video_path = Path(tmpdir) / f"{stem}.mp4"
+        cover_path = Path(tmpdir) / f"{stem}-cover.jpg"
+        if not explicit_video_url:
+            reel_renderer.render_news_reel(
+                topic,
+                video_path,
+                cover_output_jpg=cover_path,
+                source_images=source_images,
+                reel_script=script,
+                allow_ai_images=_should_allow_ai_images(),
+                allow_network_tts=_should_allow_network_tts(),
+            )
+        video_url, cover_url = _resolve_reel_media_urls(video_path, cover_path)
+
+    media_id = post_instagram_reel(video_url, caption, cover_url=cover_url, share_to_feed=True)
+    permalink = _fetch_instagram_permalink(media_id)
+    if permalink:
+        LOGGER.info("[6/6 Instagram] Live Reel permalink: %s", permalink)
+    retention_days = _parse_nonneg_int_env("IG_MEDIA_RETENTION_DAYS", 0)
+    gh_token = os.getenv("GITHUB_TOKEN", "").strip()
+    gh_repo = os.getenv("GITHUB_REPOSITORY", "").strip()
+    if retention_days > 0 and gh_token and gh_repo and not explicit_video_url:
         try:
             _prune_old_github_media(gh_repo, gh_token, keep_days=retention_days)
         except (requests.RequestException, ValueError, KeyError, TypeError) as error:
@@ -2642,7 +2823,12 @@ def _describe_image_host() -> str:
     return "NONE (set GITHUB_TOKEN+GITHUB_REPOSITORY, IMGBB_API_KEY, or IG_IMAGE_URL)"
 
 
-def _log_pipeline_config(dry_run: str, enable_threads: str, enable_instagram: str) -> None:
+def _log_pipeline_config(
+    dry_run: str,
+    enable_threads: str,
+    enable_instagram: str,
+    ig_format: str = "carousel",
+) -> None:
     """Log non-secret runtime configuration at startup so every run is self-explanatory."""
     threads_creds = bool(os.getenv("THREADS_USER_ID", "").strip() and os.getenv("THREADS_ACCESS_TOKEN", "").strip())
     ig_creds = bool(os.getenv("IG_USER_ID", "").strip() and os.getenv("IG_ACCESS_TOKEN", "").strip())
@@ -2658,14 +2844,17 @@ def _log_pipeline_config(dry_run: str, enable_threads: str, enable_instagram: st
             else (f"Groq ({GROQ_MODEL})" if groq_enabled else "local viral storyboard (no AI key)")
         )
     )
+    raw_fmt = os.getenv("IG_POST_FORMAT", "carousel").strip().lower() or "carousel"
+    fmt_label = f"{ig_format} ({raw_fmt})" if raw_fmt == "alternate" else ig_format
     gh_actions = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
     LOGGER.info(
-        "[0/6 Config] mode=%s | Threads=%s (creds=%s) | Instagram=%s (creds=%s) | "
+        "[0/6 Config] mode=%s | Threads=%s (creds=%s) | Instagram=%s (fmt=%s, creds=%s) | "
         "lookback=%sh | meta_guard=%s (min_gap=%sh, caps=T:%s/IG:%s) | AI=%s | renderer=%s | image_host=%s | github_actions=%s",
         "DRY_RUN (preview only)" if dry_run == "true" else "LIVE",
         "ON" if enable_threads == "true" else "OFF",
         "present" if threads_creds else "missing",
         "ON" if enable_instagram == "true" else "OFF",
+        fmt_label,
         "present" if ig_creds else "missing",
         os.getenv("MAX_NEWS_AGE_HOURS", "72"),
         "ON" if _should_check_meta_limits() else "OFF",
@@ -2792,15 +2981,57 @@ def main(argv: list[str] | None = None) -> int:
             )
             LOGGER.info("Pipeline completed in %.2fs.", time.monotonic() - started)
             return 0
+        if len(args) == 2 and args[0] == "--save-reel":
+            import reel_renderer
+
+            topic = get_topic_of_the_day()
+            if topic is None:
+                LOGGER.info("Pipeline completed in %.2fs (no story to save).", time.monotonic() - started)
+                return 0
+            contact = _contact_label()
+            _prepare_source_theme(topic, contact=contact)
+            source_images = _prepare_source_images(topic, contact=contact)
+            topic["downloaded_image_count"] = len(source_images)
+            script = _prepare_reel_direction(topic)
+            target = Path(args[1])
+            if target.suffix.lower() != ".mp4":
+                target = target.with_suffix(".mp4")
+            cover_target = target.with_suffix(".cover.jpg")
+            meta = reel_renderer.render_news_reel(
+                topic,
+                target,
+                cover_output_jpg=cover_target,
+                source_images=source_images,
+                reel_script=script,
+                allow_ai_images=_should_allow_ai_images(),
+                allow_network_tts=_should_allow_network_tts(),
+            )
+            caption = generate_instagram_reel_caption(topic, script)
+            caption_path = target.with_suffix(".caption.txt")
+            caption_path.write_text(caption + "\n", encoding="utf-8")
+            LOGGER.info(
+                "Saved 15s Reel preview %s (%.2f MB, %.2fs, voice=%s, mood=%s), cover %s, and caption %s (no posts sent).\n\n--- [Instagram Reel Caption Preview] ---\n%s",
+                target,
+                meta["size_bytes"] / (1024.0 * 1024.0),
+                meta["duration"],
+                meta["voice_provider"],
+                meta["audio_mood"],
+                cover_target,
+                caption_path,
+                caption,
+            )
+            LOGGER.info("Pipeline completed in %.2fs.", time.monotonic() - started)
+            return 0
         if args:
             raise ValueError(
-                "Unsupported arguments. Use no args, --refresh-token, --refresh-ig-token, or --save-card <path>."
+                "Unsupported arguments. Use no args, --refresh-token, --refresh-ig-token, --save-card <path>, or --save-reel <path.mp4>."
             )
 
         dry_run = _parse_bool_env("DRY_RUN", "true")
         enable_threads = _parse_bool_env("ENABLE_THREADS", "true")
         enable_instagram = _parse_bool_env("ENABLE_INSTAGRAM", "false")
-        _log_pipeline_config(dry_run, enable_threads, enable_instagram)
+        ig_format = _resolve_ig_post_format()
+        _log_pipeline_config(dry_run, enable_threads, enable_instagram, ig_format=ig_format)
 
         topic = get_topic_of_the_day()
         if topic is None:
@@ -2825,12 +3056,25 @@ def main(argv: list[str] | None = None) -> int:
         topic["downloaded_image_count"] = len(source_images)
         _prepare_ai_direction(topic, source_images_count=len(source_images))
 
+        reel_script = (
+            _prepare_reel_direction(topic)
+            if (enable_instagram == "true" and ig_format == "reel")
+            else None
+        )
         posts = generate_thread(topic) if enable_threads == "true" else []
         topic_tag = topic.get("topic_tag") or _pick_topic_tag(topic)
-        ig_caption = generate_instagram_caption(topic) if enable_instagram == "true" else ""
+        if enable_instagram == "true":
+            ig_caption = (
+                generate_instagram_reel_caption(topic, reel_script)
+                if ig_format == "reel"
+                else generate_instagram_caption(topic)
+            )
+        else:
+            ig_caption = ""
 
         if dry_run == "true":
             slides: list[Path] = []
+            reel_meta: dict | None = None
             if enable_threads == "true":
                 preview = "\n\n--- [Reply in Thread] ---\n\n".join(posts)
                 LOGGER.info(
@@ -2841,32 +3085,66 @@ def main(argv: list[str] | None = None) -> int:
                     topic["source_url"],
                 )
             if enable_instagram == "true":
-                from card_generator import render_news_carousel
-
                 slug = hashlib.sha256(topic["source_url"].encode("utf-8")).hexdigest()[:8]
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    slides = render_news_carousel(
-                        topic,
-                        tmpdir,
-                        stem=f"{topic['published']:%Y%m%d}-{slug}",
-                        max_slides=MAX_CAROUSEL_SLIDES,
-                        discussion_prompt=topic.get("discussion_prompt") or _pick_discussion_question(topic),
-                        source_images=source_images,
-                        allow_ai_images=_should_allow_ai_images(),
+                if ig_format == "reel":
+                    import reel_renderer
+
+                    with tempfile.TemporaryDirectory() as tmpdir:
+                        stem = f"{topic['published']:%Y%m%d}-{slug}-reel"
+                        reel_meta = reel_renderer.render_news_reel(
+                            topic,
+                            Path(tmpdir) / f"{stem}.mp4",
+                            cover_output_jpg=Path(tmpdir) / f"{stem}-cover.jpg",
+                            source_images=source_images,
+                            reel_script=reel_script,
+                            allow_ai_images=_should_allow_ai_images(),
+                            allow_network_tts=_should_allow_network_tts(),
+                        )
+                    LOGGER.info(
+                        "DRY RUN: no Instagram request made (15s Reel %.2fs, %.2f MB, voice=%s, mood=%s). Caption preview (%s chars):\n%s",
+                        reel_meta["duration"],
+                        reel_meta["size_bytes"] / (1024.0 * 1024.0),
+                        reel_meta["voice_provider"],
+                        reel_meta["audio_mood"],
+                        len(ig_caption),
+                        ig_caption,
                     )
-                LOGGER.info(
-                    "DRY RUN: no Instagram request made (%d carousel slide(s), %d source photo(s) ready). Caption preview (%s chars):\n%s",
-                    len(slides),
-                    len(source_images),
-                    len(ig_caption),
-                    ig_caption,
+                else:
+                    from card_generator import render_news_carousel
+
+                    with tempfile.TemporaryDirectory() as tmpdir:
+                        slides = render_news_carousel(
+                            topic,
+                            tmpdir,
+                            stem=f"{topic['published']:%Y%m%d}-{slug}",
+                            max_slides=MAX_CAROUSEL_SLIDES,
+                            discussion_prompt=topic.get("discussion_prompt") or _pick_discussion_question(topic),
+                            source_images=source_images,
+                            allow_ai_images=_should_allow_ai_images(),
+                        )
+                    LOGGER.info(
+                        "DRY RUN: no Instagram request made (%d carousel slide(s), %d source photo(s) ready). Caption preview (%s chars):\n%s",
+                        len(slides),
+                        len(source_images),
+                        len(ig_caption),
+                        ig_caption,
+                    )
+            if enable_instagram != "true":
+                ig_dry_status = "Disabled"
+            elif reel_meta is not None:
+                ig_dry_status = (
+                    f"15s Reel rendered ({reel_meta['duration']:.1f}s, "
+                    f"{reel_meta['size_bytes'] / (1024.0 * 1024.0):.2f} MB, "
+                    f"mood={reel_meta['audio_mood']}) + caption previewed (dry run)"
                 )
+            else:
+                ig_dry_status = f"{len(slides)}-slide carousel rendered + caption previewed (dry run)"
             _write_github_step_summary(
                 dry_run=True,
                 elapsed_s=time.monotonic() - started,
                 topic=topic,
                 threads_status="Previewed (dry run)" if enable_threads == "true" else "Disabled",
-                ig_status=f"{len(slides)}-slide carousel rendered + caption previewed (dry run)" if enable_instagram == "true" else "Disabled",
+                ig_status=ig_dry_status,
                 posts=posts,
                 ig_caption=ig_caption,
             )
@@ -2903,10 +3181,15 @@ def main(argv: list[str] | None = None) -> int:
                 ig_status = f"Skipped ({guard_reason})"
             else:
                 try:
-                    ig_id = publish_instagram_card(topic, ig_caption, source_images=source_images)
-                    ig_status = f"Published (media ID `{ig_id}`)"
-                    LOGGER.info("Posted successfully to Instagram (media ID: %s).", ig_id)
-                except (requests.RequestException, ValueError) as error:
+                    if ig_format == "reel":
+                        ig_id = publish_instagram_reel(topic, ig_caption, source_images=source_images)
+                        ig_status = f"Published 15s Reel (media ID `{ig_id}`)"
+                        LOGGER.info("Posted successfully to Instagram Reels (media ID: %s).", ig_id)
+                    else:
+                        ig_id = publish_instagram_card(topic, ig_caption, source_images=source_images)
+                        ig_status = f"Published (media ID `{ig_id}`)"
+                        LOGGER.info("Posted successfully to Instagram (media ID: %s).", ig_id)
+                except (requests.RequestException, ValueError, RuntimeError) as error:
                     detail = _format_runtime_error(error)
                     ig_status = f"Failed ({detail})"
                     LOGGER.error("Instagram publish failed: %s", detail)
