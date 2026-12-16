@@ -67,7 +67,7 @@ _BANNED_CLICHES = (
 _URL_RE = re.compile(r"https?://\S+|\b(?:[\w-]+\.)+(?:com|org|net|io|ai|co|dev|gov|edu|gg)\b", re.I)
 _STAT_RE = re.compile(
     r"(?:US\$|AU\$|CA\$|USD|INR|EUR|GBP|[₹$€£])\s*\d[\d,.]*(?:\s*(?:million|billion|M|B|K))?\b"
-    r"|\b\d+(?:\.\d+)?\s*(?:x|×|%|GB|TB|Hz|fps|mAh|nm|W|MP|hrs?|hours?|mins?|minutes?)\b"
+    r"|\b\d+(?:\.\d+)?\s*(?:x|×|%|GB|TB|MB|GHz|MHz|kHz|Hz|fps|ms|mAh|nm|mm|W|MP|hrs?|hours?|mins?|minutes?)\b"
     r"|\b\d{1,3}(?:,\d{3})+\+?",
     re.I,
 )
@@ -230,7 +230,7 @@ def _story_category_key(topic: dict) -> str:
     return "default"
 
 
-def _collect_clean_facts(topic: dict) -> list[str]:
+def _collect_clean_facts(topic: dict, *, max_facts: int = 14) -> list[str]:
     source = str(topic.get("source") or "")
     raw = list(topic.get("paragraphs") or []) + list(topic.get("content_blocks") or [])
     if not raw and topic.get("summary"):
@@ -238,9 +238,12 @@ def _collect_clean_facts(topic: dict) -> list[str]:
     title_low = _clean_line(topic.get("text", "")).lower()
     facts: list[str] = []
     seen: set[str] = set()
-    # Ignore synthetic pricing/compliance disclaimers or caption credits injected in metadata blocks.
+    # Ignore synthetic pricing/compliance disclaimers or internal self-referential cross-link lines.
     skip_re = re.compile(
-        r"^(?:announced price\b|retail price\b|price context\b|image credits?\b|photo credit\b|source checked\b)|not a live retail(?:er)? quote",
+        r"^(?:announced price\b|retail price\b|price context\b|image credits?\b|photo credit\b|source checked\b)"
+        r"|not a live retail(?:er)? quote"
+        r"|\b(?:please see our|see our (?:launch|full|previous|earlier) article|read our (?:full|previous|review)|"
+        r"earlier today,?\s+we reported|check out our|as we (?:previously )?reported|click here for)\b",
         re.I,
     )
     # Protect common abbreviations (U.S., U.K., Dr., Inc., vs., etc.) from breaking sentence splits.
@@ -259,7 +262,7 @@ def _collect_clean_facts(topic: dict) -> list[str]:
                 continue
             seen.add(s.lower()[:48])
             facts.append(s)
-            if len(facts) >= 8:
+            if len(facts) >= max_facts:
                 return facts
     return facts
 
@@ -270,6 +273,9 @@ _CAMERA_ANGLES = (
     "minimalist overhead flat-lay composition on dark brushed anodized aluminum desk, moody studio spotlight",
     "cinematic real-world environment shot with natural neon bokeh reflections in dark modern workspace",
     "moody atmospheric silhouette and dramatic edge lighting at dusk, high-contrast editorial magazine aesthetic",
+    "low-angle architectural perspective with dramatic volumetric light beams and sleek metallic reflections",
+    "ultra-crisp isometric engineering showcase inside a dark minimalist lab with subtle glowing accent lines",
+    "warm documentary-style shallow depth-of-field human hands interacting with futuristic device in dim studio",
 )
 
 
@@ -704,7 +710,7 @@ def _call_gemini_json(api_key: str, system_prompt: str, user_prompt: str) -> tup
                     "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
                     "generationConfig": {
                         "temperature": 0.85,
-                        "maxOutputTokens": 2400,
+                        "maxOutputTokens": 3400,
                         "responseMimeType": "application/json",
                     },
                 },
@@ -746,7 +752,7 @@ def _call_groq_json(api_key: str, system_prompt: str, user_prompt: str) -> tuple
                         {"role": "user", "content": user_prompt},
                     ],
                     "temperature": 0.8,
-                    "max_completion_tokens": 1800,
+                    "max_completion_tokens": 2800,
                     "response_format": {"type": "json_object"},
                 },
                 timeout=AI_HTTP_TIMEOUT,
@@ -1084,7 +1090,7 @@ def populate_unique_slide_images(
 
     # 2) Generate 100% story-relatable AI visuals sequentially (avoids anonymous IP burst 503s).
     started = time.monotonic()
-    budget_deadline = started + 42.0
+    budget_deadline = started + (58.0 if total_slides > 5 else 42.0)
     base_seed = _story_seed(topic) % 1_000_000
     state: dict[str, Any] = {}
     lock = threading.Lock()

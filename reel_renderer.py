@@ -40,7 +40,7 @@ XFADE_SEC = 0.25
 CAP_W = 910
 CAP_H = 220
 CAP_X = 56
-CAP_Y = 1175
+CAP_Y = 1215
 
 
 def _build_distinct_fallback_plate(
@@ -50,82 +50,101 @@ def _build_distinct_fallback_plate(
     beat_idx: int,
     seed: int,
 ) -> Image.Image:
-    """Create a strictly distinct geometric/editorial 9:16 backdrop per beat when no photo/AI image is available."""
+    """Create 8 strictly distinct geometric/editorial 9:16 backdrops so consecutive beats never repeat."""
     deep = tuple(int(v) for v in palette.get("deep", (12, 14, 24)))
     accent = tuple(int(v) for v in palette.get("accent", (245, 168, 48)))
     wash = tuple(int(v) for v in palette.get("wash", (56, 128, 240)))
 
-    # Rotate atmospheric color weights per beat so consecutive fallback beats never share the same look.
     bg_bases = [
         (max(8, deep[0]), max(10, deep[1]), max(18, deep[2])),
-        (max(10, (deep[0] + wash[0] // 8)), max(12, deep[1]), max(22, (deep[2] + wash[2] // 6))),
-        (max(14, (deep[0] + accent[0] // 9)), max(10, deep[1]), max(16, deep[2])),
-        (max(10, deep[0]), max(14, (deep[1] + wash[1] // 8)), max(20, (deep[2] + wash[2] // 7))),
-        (max(14, deep[0]), max(10, deep[1]), max(24, (deep[2] + accent[2] // 7))),
+        (max(10, deep[0] + wash[0] // 8), max(12, deep[1]), max(22, deep[2] + wash[2] // 6)),
+        (max(14, deep[0] + accent[0] // 9), max(10, deep[1]), max(16, deep[2])),
+        (max(10, deep[0]), max(14, deep[1] + wash[1] // 8), max(20, deep[2] + wash[2] // 7)),
+        (max(15, deep[0] + accent[0] // 8), max(11, deep[1]), max(22, deep[2] + wash[2] // 8)),
+        (max(9, deep[0]), max(15, deep[1] + accent[1] // 9), max(24, deep[2] + wash[2] // 6)),
+        (max(14, deep[0] + wash[0] // 9), max(10, deep[1]), max(18, deep[2])),
+        (max(14, deep[0]), max(10, deep[1]), max(24, deep[2] + accent[2] // 7)),
     ]
     base_rgb = tuple(min(48, c) for c in bg_bases[beat_idx % len(bg_bases)])
     img = Image.new("RGBA", (ov_w, ov_h), (*base_rgb, 255))
     overlay = Image.new("RGBA", (ov_w, ov_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
-    mode = beat_idx % 5
+    mode = beat_idx % 8
     if mode == 0:
-        # Dramatic diagonal prism beams
-        draw.polygon([(0, 0), (ov_w, 340), (ov_w, 980), (0, 620)], fill=(*accent, 52))
-        draw.polygon([(0, 1280), (ov_w, 980), (ov_w, 1680), (0, 1980)], fill=(*wash, 54))
+        draw.polygon([(0, 0), (ov_w, 320), (ov_w, 940), (0, 600)], fill=(*accent, 52))
+        draw.polygon([(0, 1220), (ov_w, 940), (ov_w, 1600), (0, 1900)], fill=(*wash, 54))
     elif mode == 1:
-        # Neon perspective tech grid
-        draw.ellipse((ov_w // 2 - 480, 420, ov_w // 2 + 480, 1380), fill=(*wash, 72))
-        draw.ellipse((140, 1180, 960, 1980), fill=(*accent, 52))
+        draw.ellipse((ov_w // 2 - 440, 400, ov_w // 2 + 440, 1320), fill=(*wash, 72))
+        draw.ellipse((120, 1120, 900, 1880), fill=(*accent, 52))
     elif mode == 2:
-        # Data pulse spotlights
-        draw.ellipse((-180, 260, 740, 1180), fill=(*accent, 74))
-        draw.ellipse((520, 1020, 1440, 1940), fill=(*wash, 66))
+        draw.ellipse((-160, 240, 700, 1120), fill=(*accent, 74))
+        draw.ellipse((480, 960, 1340, 1840), fill=(*wash, 66))
     elif mode == 3:
-        # Angled architectural monolith shards
-        draw.polygon([(220, 180), (1180, 520), (980, 1520), (80, 1180)], fill=(*wash, 62))
-        draw.polygon([(40, 1440), (1200, 1120), (1240, 2060), (0, 2204)], fill=(*accent, 56))
+        draw.polygon([(200, 160), (1100, 490), (920, 1440), (70, 1120)], fill=(*wash, 62))
+        draw.polygon([(40, 1360), (1120, 1060), (ov_w, 1940), (0, ov_h)], fill=(*accent, 56))
+    elif mode == 4:
+        draw.ellipse((140, 220, ov_w - 140, 1100), fill=(*accent, 80))
+        draw.polygon([(0, 1380), (ov_w, 1180), (ov_w, ov_h), (0, ov_h)], fill=(*wash, 58))
+    elif mode == 5:
+        draw.polygon([(0, 420), (ov_w, 140), (ov_w, 720), (0, 1020)], fill=(*wash, 68))
+        draw.ellipse((-120, 1140, 820, 1980), fill=(*accent, 58))
+    elif mode == 6:
+        draw.rectangle((0, 0, ov_w // 2 + 80, ov_h), fill=(*accent, 42))
+        draw.rectangle((ov_w // 2 - 80, 0, ov_w, ov_h), fill=(*wash, 46))
     else:
-        # Centered glowing horizon orb for Beat 5 interactive card
-        draw.ellipse((120, 480, ov_w - 120, 1600), fill=(*accent, 68))
-        draw.ellipse((240, 900, ov_w - 240, 1900), fill=(*wash, 62))
+        draw.ellipse((110, 460, ov_w - 110, 1520), fill=(*accent, 68))
+        draw.ellipse((220, 860, ov_w - 220, 1820), fill=(*wash, 62))
 
-    overlay = overlay.filter(ImageFilter.GaussianBlur(radius=120))
+    overlay = overlay.filter(ImageFilter.GaussianBlur(radius=110))
     img = Image.alpha_composite(img, overlay)
 
-    # Crisp vector accents unique to each beat (never repeating radial rings across Beat 4 & 5!)
     vec = Image.new("RGBA", (ov_w, ov_h), (0, 0, 0, 0))
     vd = ImageDraw.Draw(vec)
     if mode == 0:
         for k in range(-2, 10):
-            y0 = 180 + k * 210
-            vd.line([(0, y0), (ov_w, y0 - 280)], fill=(255, 255, 255, 22), width=2)
+            y0 = 180 + k * 200
+            vd.line([(0, y0), (ov_w, y0 - 260)], fill=(255, 255, 255, 22), width=2)
     elif mode == 1:
-        for x in range(100, ov_w, 120):
+        for x in range(100, ov_w, 115):
             vd.line([(x, 0), (x, ov_h)], fill=(255, 255, 255, 16), width=1)
-        for y in range(120, ov_h, 120):
+        for y in range(120, ov_h, 115):
             vd.line([(0, y), (ov_w, y)], fill=(255, 255, 255, 16), width=1)
     elif mode == 2:
-        cx, cy = ov_w // 2, 1120
-        for r in (160, 290, 430, 580):
+        cx, cy = ov_w // 2, 1060
+        for r in (150, 275, 405, 540):
             vd.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(255, 255, 255, 24), width=2)
     elif mode == 3:
         for k in range(6):
-            off = k * 145
+            off = k * 140
             vd.rounded_rectangle(
-                (120 + off // 3, 760 + off, ov_w - 120 - off // 4, 980 + off),
-                radius=28,
+                (110 + off // 3, 720 + off, ov_w - 110 - off // 4, 930 + off),
+                radius=26,
                 outline=(*accent, 42),
                 width=2,
             )
+    elif mode == 4:
+        for k in range(8):
+            y = 260 + k * 210
+            vd.line([(80, y), (ov_w - 80, y)], fill=(*accent, 30), width=2)
+            vd.ellipse((140 + (k * 130) % 760, y - 7, 154 + (k * 130) % 760, y + 7), fill=(*accent, 78))
+    elif mode == 5:
+        for k in range(5):
+            y0 = 360 + k * 260
+            vd.polygon([(0, y0), (ov_w, y0 - 140), (ov_w, y0 - 80), (0, y0 + 60)], outline=(255, 255, 255, 24))
+    elif mode == 6:
+        vd.line([(ov_w // 2, 220), (ov_w // 2, ov_h - 220)], fill=(255, 255, 255, 26), width=2)
+        for k in range(5):
+            r = 140 + k * 110
+            vd.arc((ov_w // 2 - r, 980 - r, ov_w // 2 + r, 980 + r), start=210, end=330, fill=(*accent, 44), width=2)
     else:
         for k in range(14):
-            yy = 1320 + k * 62
+            yy = 1240 + k * 58
             vd.line([(80, yy), (ov_w - 80, yy)], fill=(*accent, max(8, 36 - k * 2)), width=2)
-        vd.ellipse((240, 620, ov_w - 240, 1620), outline=(255, 255, 255, 20), width=2)
+        vd.ellipse((220, 580, ov_w - 220, 1520), outline=(255, 255, 255, 20), width=2)
 
     img = Image.alpha_composite(img, vec).convert("RGB")
-    return ImageEnhance.Brightness(img).enhance(0.84 if mode == 4 else 0.94)
+    return ImageEnhance.Brightness(img).enhance(0.84 if mode == 7 else 0.94)
 
 
 def _prepare_vertical_bg(
@@ -133,9 +152,11 @@ def _prepare_vertical_bg(
     palette: dict,
     beat_idx: int,
     seed: int,
+    *,
+    is_last: bool = False,
 ) -> Image.Image:
-    """Prepare a sharp 1240x2204 overscan 9:16 background image for smooth 30 FPS camera motion."""
-    ov_w, ov_h = 1240, 2204
+    """Prepare a sharp 1160x2062 overscan 9:16 background image for fast, smooth 30 FPS camera motion."""
+    ov_w, ov_h = 1160, 2062
 
     if img is None:
         return _build_distinct_fallback_plate(ov_w, ov_h, palette, beat_idx, seed)
@@ -145,27 +166,24 @@ def _prepare_vertical_bg(
     aspect = w / max(1, h)
 
     if aspect > 1.65:
-        # Wide landscape photo/screenshot: ambient darkened 9:16 backdrop + crisp framed foreground cleanly BELOW top HUD & ABOVE karaoke pill.
         backdrop = ImageOps.fit(rgb, (ov_w, ov_h), method=Image.Resampling.BILINEAR, centering=(0.5, 0.5))
-        backdrop = ImageEnhance.Brightness(backdrop.filter(ImageFilter.GaussianBlur(radius=46))).enhance(0.32).convert("RGBA")
-        fg = ImageOps.contain(rgb, (ov_w - 130, 660), method=Image.Resampling.LANCZOS)
+        backdrop = ImageEnhance.Brightness(backdrop.filter(ImageFilter.GaussianBlur(radius=42))).enhance(0.32).convert("RGBA")
+        fg = ImageOps.contain(rgb, (ov_w - 120, 620), method=Image.Resampling.LANCZOS)
         fw, fh = fg.size
         mask = Image.new("L", (fw, fh), 0)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, fw, fh), radius=28, fill=255)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, fw, fh), radius=26, fill=255)
         fx = (ov_w - fw) // 2
-        fy = 700 + max(0, (620 - fh) // 2)
+        fy = 665 + max(0, (590 - fh) // 2)
         shadow = Image.new("RGBA", (ov_w, ov_h), (0, 0, 0, 0))
-        ImageDraw.Draw(shadow).rounded_rectangle((fx + 8, fy + 18, fx + fw + 8, fy + fh + 18), radius=28, fill=(0, 0, 0, 165))
-        backdrop = Image.alpha_composite(backdrop, shadow.filter(ImageFilter.GaussianBlur(radius=22)))
+        ImageDraw.Draw(shadow).rounded_rectangle((fx + 8, fy + 16, fx + fw + 8, fy + fh + 16), radius=26, fill=(0, 0, 0, 165))
+        backdrop = Image.alpha_composite(backdrop, shadow.filter(ImageFilter.GaussianBlur(radius=20)))
         backdrop.paste(fg.convert("RGBA"), (fx, fy), mask)
         return backdrop.convert("RGB")
 
-    # Portrait / square / 4:3: vivid full-bleed 9:16 cover crop.
     fitted = ImageOps.fit(rgb, (ov_w, ov_h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.36))
     fitted = ImageEnhance.Contrast(fitted).enhance(1.06)
     fitted = ImageEnhance.Color(fitted).enhance(1.05)
-    # Darken Beat 5 slightly so interactive vote/pause card pops with 100% legibility.
-    if beat_idx == 4:
+    if is_last:
         fitted = ImageEnhance.Brightness(fitted).enhance(0.45)
     return fitted
 
@@ -394,7 +412,116 @@ def _hud_shared_css(tokens: dict[str, str], allow_remote_fonts: bool) -> str:
     color: #ffffff;
   }}
 
-  /* Beat 5: Interactive Vote OR Pause-to-Read Card */
+  /* Context Beat (BEFORE -> NOW Backstory Timeline — compact so wide framed photos below never overlap) */
+  .timeline-stack {{
+    position: absolute;
+    top: 305px;
+    left: 56px;
+    right: 125px;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }}
+  .tl-node {{
+    padding: 18px 24px;
+    border-radius: 20px;
+    background: rgba(10, 12, 18, 0.86);
+    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.56);
+  }}
+  .tl-node.now {{
+    background: linear-gradient(135deg, rgba(var(--pop-rgb), 0.28) 0%, rgba(10, 12, 18, 0.90) 100%);
+    border: 1.5px solid rgba(var(--pop-rgb), 0.68);
+  }}
+  .tl-node p {{
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 27px;
+    font-weight: 700;
+    line-height: 1.22;
+    color: #ffffff;
+  }}
+  .tl-arrow {{
+    margin-left: 28px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--pop);
+    line-height: 1.0;
+  }}
+
+  /* Deep-Dive Beat (01 / 02 / 03 Breakdown Card) */
+  .breakdown-card {{
+    position: absolute;
+    top: 325px;
+    left: 56px;
+    right: 125px;
+    z-index: 10;
+    padding: 28px 30px;
+    border-radius: 28px;
+    background: rgba(10, 12, 18, 0.86);
+    border: 1.5px solid rgba(var(--pop-rgb), 0.52);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  }}
+  .bd-title {{
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--pop);
+    margin-bottom: 18px;
+  }}
+  .bd-item {{
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    padding: 14px 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.13);
+  }}
+  .bd-num {{
+    flex: 0 0 46px;
+    height: 46px;
+    border-radius: 13px;
+    background: var(--pop);
+    color: var(--on-pop);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 20px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }}
+  .bd-txt {{
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.26;
+    color: #ffffff;
+  }}
+
+  /* Impact Beat (Why It Matters Spotlight) */
+  .impact-card {{
+    position: absolute;
+    top: 380px;
+    left: 56px;
+    right: 125px;
+    z-index: 10;
+    padding: 36px 36px;
+    border-radius: 30px;
+    background: linear-gradient(145deg, rgba(var(--pop-rgb), 0.24) 0%, rgba(10, 12, 18, 0.88) 72%);
+    border: 2px solid rgba(var(--pop-rgb), 0.65);
+    box-shadow: 0 28px 72px rgba(0, 0, 0, 0.68);
+  }}
+  .impact-card h2 {{
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 38px;
+    font-weight: 700;
+    line-height: 1.24;
+    color: #ffffff;
+  }}
+
+  /* Beat 5 / Final: Interactive Vote OR Pause-to-Read Card */
   .interact-wrap {{
     position: absolute;
     top: 520px;
@@ -403,7 +530,7 @@ def _hud_shared_css(tokens: dict[str, str], allow_remote_fonts: bool) -> str:
     z-index: 10;
   }}
   .interact-wrap.pause-mode {{
-    top: 410px;
+    top: 355px;
   }}
   .vote-card {{
     padding: 40px 36px;
@@ -497,7 +624,7 @@ def build_reel_hud_html_docs(
     beats = reel_script.get("beats") or []
     docs: list[str] = []
 
-    for idx, beat in enumerate(beats[:5]):
+    for idx, beat in enumerate(beats[:8]):
         kind = str(beat.get("kind") or "")
         kicker = html.escape(str(beat.get("kicker") or topic.get("topic_tag") or "TECH").upper())
         pill_cls = "pill rumor" if (is_rumor and idx == 0) else "pill"
@@ -519,8 +646,8 @@ def build_reel_hud_html_docs(
                 f'  <h1 style="font-size:{fsize}px;">{hl_html}</h1>'
                 f"</div>"
             )
-        elif kind == "shift":
-            chip_lbl = html.escape(str(beat.get("chip_label") or "NEW DETAIL"))
+        elif kind in {"setup", "shift"}:
+            chip_lbl = html.escape(str(beat.get("chip_label") or "THE BREAKDOWN"))
             chip_txt = html.escape(str(beat.get("chip_text") or ""))
             inner = (
                 f'<div class="shift-card">'
@@ -528,11 +655,36 @@ def build_reel_hud_html_docs(
                 f'  <h2>{chip_txt}</h2>'
                 f"</div>"
             )
-        elif kind == "proof":
+        elif kind == "context":
+            bl = html.escape(str(beat.get("before_label") or "BEFORE"))
+            bt = html.escape(str(beat.get("before_text") or ""))
+            nl = html.escape(str(beat.get("now_label") or "RIGHT NOW"))
+            nt = html.escape(str(beat.get("now_text") or ""))
+            inner = (
+                f'<div class="timeline-stack">'
+                f'  <div class="tl-node"><div class="card-micro" style="color:rgba(255,255,255,0.68);">{bl}</div><p>{bt}</p></div>'
+                f'  <div class="tl-arrow">↓</div>'
+                f'  <div class="tl-node now"><div class="card-micro">{nl}</div><p>{nt}</p></div>'
+                f"</div>"
+            )
+        elif kind == "deep_dive":
+            bd_title = html.escape(str(beat.get("title") or "HOW IT BREAKS DOWN"))
+            raw_bullets = beat.get("bullets") if isinstance(beat.get("bullets"), list) else []
+            items_html = "".join(
+                f'<div class="bd-item"><div class="bd-num">0{bi}</div><div class="bd-txt">{html.escape(str(b))}</div></div>'
+                for bi, b in enumerate(raw_bullets[:3], start=1)
+            )
+            inner = (
+                f'<div class="breakdown-card">'
+                f'  <div class="bd-title">{bd_title}</div>'
+                f"  {items_html}"
+                f"</div>"
+            )
+        elif kind in {"numbers", "proof"}:
             stat = html.escape(str(beat.get("stat") or "NEW"))
             stat_lbl = html.escape(str(beat.get("stat_label") or "KEY UPGRADE"))
             sub = html.escape(str(beat.get("sub_fact") or ""))
-            s_px = 148 if len(stat) <= 6 else (112 if len(stat) <= 10 else 86)
+            s_px = 144 if len(stat) <= 6 else (106 if len(stat) <= 10 else 80)
             inner = (
                 f'<div class="stat-card">'
                 f'  <div class="card-micro">{kicker}</div>'
@@ -541,8 +693,17 @@ def build_reel_hud_html_docs(
                 f'  <div class="stat-sub">{sub}</div>'
                 f"</div>"
             )
+        elif kind == "impact":
+            imp_lbl = html.escape(str(beat.get("impact_label") or "WHAT CHANGES FOR YOU"))
+            imp_txt = html.escape(str(beat.get("impact_text") or ""))
+            inner = (
+                f'<div class="impact-card">'
+                f'  <div class="card-micro">{imp_lbl}</div>'
+                f'  <h2>{imp_txt}</h2>'
+                f"</div>"
+            )
         elif kind == "catch":
-            ll = html.escape(str(beat.get("left_label") or "THE WIN"))
+            ll = html.escape(str(beat.get("left_label") or "THE UPSIDE"))
             lt = html.escape(str(beat.get("left_text") or ""))
             rl = html.escape(str(beat.get("right_label") or "THE CATCH"))
             rt = html.escape(str(beat.get("right_text") or ""))
@@ -631,7 +792,18 @@ def _render_pillow_fallback_hud_png(beat: dict[str, Any], palette: dict, out_png
     draw = ImageDraw.Draw(canvas)
     draw.rounded_rectangle((56, 225, 420, 285), radius=30, fill=(12, 14, 20, 210), outline=(*accent, 230), width=2)
     draw.text((84, 242), str(beat.get("kicker") or "TECH")[:20].upper(), font=cg._load_font("display", 24), fill=(255, 255, 255, 255))
-    title_txt = str(beat.get("banner") or beat.get("chip_text") or beat.get("stat") or beat.get("prompt_line") or "").replace("==", "")
+    title_txt = str(
+        beat.get("banner")
+        or beat.get("chip_text")
+        or beat.get("now_text")
+        or (" · ".join(beat["bullets"][:2]) if isinstance(beat.get("bullets"), list) else "")
+        or beat.get("stat")
+        or beat.get("impact_text")
+        or beat.get("left_text")
+        or beat.get("prompt_line")
+        or beat.get("pause_title")
+        or ""
+    ).replace("==", "")
     font = cg._load_font("display", 58)
     lines = cg._wrap_text(draw, title_txt, font, REEL_WIDTH - 160, max_lines=4)
     y = 350
@@ -803,13 +975,14 @@ def render_news_reel(
     palette = cg._resolve_live_palette(coerced_imgs, live_theme, seed)
     tokens = html_renderer._derive_css_tokens(palette, "pubity_flash")
     script = reel_script if isinstance(reel_script, dict) and reel_script.get("beats") else reel_director.build_local_reel_script(topic)
-    beats = list(script["beats"])[:5]
+    beats = list(script["beats"])[:8]
 
-    # Build a synthetic storyboard wrapper so populate_unique_slide_images guarantees 5 strictly unique visuals.
+    # Build a synthetic storyboard wrapper so populate_unique_slide_images guarantees strictly unique visuals across all beats.
+    inner_beats = beats[1:-1] if len(beats) > 2 else []
     visual_board = {
         "cover": {"image_prompt": beats[0].get("image_prompt", "")},
-        "slides": [{"layout": "photo_caption", "image_prompt": b.get("image_prompt", "")} for b in beats[1:4]],
-        "closer": {"image_prompt": beats[4].get("image_prompt", "") if len(beats) > 4 else ""},
+        "slides": [{"layout": "photo_caption", "image_prompt": b.get("image_prompt", "")} for b in inner_beats],
+        "closer": {"image_prompt": beats[-1].get("image_prompt", "") if len(beats) > 1 else ""},
     }
     unique_slots = ai_director.populate_unique_slide_images(
         topic,
@@ -847,23 +1020,23 @@ def render_news_reel(
             has_voice=(audio_info["provider"] != "offline_silent"),
         )
 
-        # 3) Save 5 unique overscan 9:16 background images.
+        # 3) Save unique overscan 9:16 background images across all beats.
         bg_paths: list[Path] = []
         for idx in range(len(beats)):
             slot = unique_slots[idx] if idx < len(unique_slots) else None
             raw_img = slot["image"] if isinstance(slot, dict) and isinstance(slot.get("image"), Image.Image) else None
-            bg_img = _prepare_vertical_bg(raw_img, palette, idx, seed)
+            bg_img = _prepare_vertical_bg(raw_img, palette, idx, seed, is_last=(idx == len(beats) - 1))
             bg_p = work_dir / f"bg_{idx:02d}.jpg"
-            bg_img.save(bg_p, format="JPEG", quality=93)
+            bg_img.save(bg_p, format="JPEG", quality=92)
             bg_paths.append(bg_p)
 
-        # 4) Render 5 transparent RGBA 1080x1920 Chrome HUD plates in parallel (Pillow fallback if Chrome absent).
+        # 4) Render transparent RGBA 1080x1920 Chrome HUD plates in parallel (Pillow fallback if Chrome absent).
         hud_docs = build_reel_hud_html_docs(topic, script, palette, handle=handle, allow_remote_fonts=allow_remote_fonts)
         hud_pngs = [work_dir / f"hud_{idx:02d}.png" for idx in range(len(hud_docs))]
         chrome_bin = html_renderer.find_chromium_binary()
         if chrome_bin and os.getenv("CARD_RENDERER", "auto").strip().lower() != "pillow":
             try:
-                with ThreadPoolExecutor(max_workers=min(5, len(hud_docs))) as pool:
+                with ThreadPoolExecutor(max_workers=min(4, len(hud_docs))) as pool:
                     futs = [
                         pool.submit(_render_transparent_hud_png, chrome_bin, doc, dst, work_dir, idx)
                         for idx, (doc, dst) in enumerate(zip(hud_docs, hud_pngs))
@@ -903,20 +1076,22 @@ def render_news_reel(
         ])
 
         filter_parts: list[str] = []
-        transitions = ("slideleft", "wipeup", "smoothright", "fadeblack")
+        transitions = ("slideleft", "wipeup", "smoothright", "wipedown", "slideright", "smoothleft", "fadeblack")
         for i, (t_start, t_end) in enumerate(beat_windows):
             is_last = (i == len(beat_windows) - 1)
             clip_dur = max(0.6, (t_end - t_start) + (0.0 if is_last else XFADE_SEC))
             frames = max(18, int(round(clip_dur * REEL_FPS)))
-            # Varied smooth camera motion per beat on overscanned 1240x2204 plate.
-            if i == 0:
-                zp = f"zoompan=z='max(1.0,1.14-0.14*on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
-            elif i == 1:
-                zp = f"zoompan=z='min(1.12,1.0+0.12*on/{frames})':x='(iw-iw/zoom)*0.3+((iw-iw/zoom)*0.4)*on/{frames}':y='ih/2-(ih/zoom/2)':d={frames}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
-            elif i == 2:
-                zp = f"zoompan=z='max(1.0,1.13-0.13*on/{frames})':x='ih*0+iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*0.65-((ih-ih/zoom)*0.3)*on/{frames}':d={frames}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
-            elif i == 3:
+            cam = i % 6
+            if cam == 0:
+                zp = f"zoompan=z='max(1.0,1.12-0.12*on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
+            elif cam == 1:
+                zp = f"zoompan=z='min(1.11,1.0+0.11*on/{frames})':x='(iw-iw/zoom)*0.3+((iw-iw/zoom)*0.4)*on/{frames}':y='ih/2-(ih/zoom/2)':d={frames}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
+            elif cam == 2:
+                zp = f"zoompan=z='max(1.0,1.11-0.11*on/{frames})':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*0.65-((ih-ih/zoom)*0.3)*on/{frames}':d={frames}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
+            elif cam == 3:
                 zp = f"zoompan=z='min(1.10,1.0+0.10*on/{frames})':x='(iw-iw/zoom)*0.7-((iw-iw/zoom)*0.4)*on/{frames}':y='ih/2-(ih/zoom/2)':d={frames}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
+            elif cam == 4:
+                zp = f"zoompan=z='max(1.0,1.10-0.10*on/{frames})':x='(iw-iw/zoom)*0.35+((iw-iw/zoom)*0.3)*on/{frames}':y='(ih-ih/zoom)*0.35+((ih-ih/zoom)*0.3)*on/{frames}':d={frames}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
             else:
                 zp = f"zoompan=z='min(1.08,1.0+0.08*on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
             filter_parts.append(f"[{i}:v]{zp},format=rgba,setpts=PTS-STARTPTS[v{i}]")
@@ -962,8 +1137,10 @@ def render_news_reel(
             "-c:v", "libx264",
             "-profile:v", "high",
             "-level", "4.0",
-            "-preset", "medium",
+            "-preset", "faster",
             "-crf", "23",
+            "-maxrate", "2200k",
+            "-bufsize", "4400k",
             "-g", str(REEL_FPS * 2),
             "-pix_fmt", "yuv420p",
             "-color_range", "tv",
@@ -979,7 +1156,7 @@ def render_news_reel(
             "-shortest",
             str(out_path),
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
         if res.returncode != 0 or not out_path.is_file():
             raise RuntimeError(f"FFmpeg Reel encode failed (rc={res.returncode}): {res.stderr[-500:]}")
 

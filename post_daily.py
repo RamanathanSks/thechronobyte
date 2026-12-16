@@ -82,7 +82,7 @@ MAX_IG_CAPTION_LENGTH = 2200  # Instagram Graph API caption limit.
 IG_BODY_TARGET_LENGTH = 1750  # Rich multi-paragraph mobile caption before CTA + hashtags.
 MAX_ARTICLE_BYTES = 750_000
 MAX_CAROUSEL_SLIDES = 5
-MAX_SOURCE_IMAGES = 5
+MAX_SOURCE_IMAGES = 8
 MEDIA_CONTENT_TAG = "{http://search.yahoo.com/mrss/}content"
 MEDIA_THUMBNAIL_TAG = "{http://search.yahoo.com/mrss/}thumbnail"
 HTTP_TIMEOUT = (5, 20)  # Connect and read timeouts, in seconds.
@@ -2380,8 +2380,8 @@ def post_instagram_reel(
         access_token,
         payload,
         label="REEL",
-        max_attempts=18,
-        delay_seconds=4.0,
+        max_attempts=24,
+        delay_seconds=5.0,
     )
     return _publish_instagram_container(user_id, access_token, creation_id, caption=caption)
 
@@ -3010,7 +3010,7 @@ def main(argv: list[str] | None = None) -> int:
             caption_path = target.with_suffix(".caption.txt")
             caption_path.write_text(caption + "\n", encoding="utf-8")
             LOGGER.info(
-                "Saved 15s Reel preview %s (%.2f MB, %.2fs, voice=%s, mood=%s), cover %s, and caption %s (no posts sent).\n\n--- [Instagram Reel Caption Preview] ---\n%s",
+                "Saved 1-min Reel preview %s (%.2f MB, %.2fs, voice=%s, mood=%s), cover %s, and caption %s (no posts sent).\n\n--- [Instagram Reel Caption Preview] ---\n%s",
                 target,
                 meta["size_bytes"] / (1024.0 * 1024.0),
                 meta["duration"],
@@ -3101,7 +3101,7 @@ def main(argv: list[str] | None = None) -> int:
                             allow_network_tts=_should_allow_network_tts(),
                         )
                     LOGGER.info(
-                        "DRY RUN: no Instagram request made (15s Reel %.2fs, %.2f MB, voice=%s, mood=%s). Caption preview (%s chars):\n%s",
+                        "DRY RUN: no Instagram request made (1-min Reel %.2fs, %.2f MB, voice=%s, mood=%s). Caption preview (%s chars):\n%s",
                         reel_meta["duration"],
                         reel_meta["size_bytes"] / (1024.0 * 1024.0),
                         reel_meta["voice_provider"],
@@ -3133,7 +3133,7 @@ def main(argv: list[str] | None = None) -> int:
                 ig_dry_status = "Disabled"
             elif reel_meta is not None:
                 ig_dry_status = (
-                    f"15s Reel rendered ({reel_meta['duration']:.1f}s, "
+                    f"1-min Reel rendered ({reel_meta['duration']:.1f}s, "
                     f"{reel_meta['size_bytes'] / (1024.0 * 1024.0):.2f} MB, "
                     f"mood={reel_meta['audio_mood']}) + caption previewed (dry run)"
                 )
@@ -3183,7 +3183,7 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     if ig_format == "reel":
                         ig_id = publish_instagram_reel(topic, ig_caption, source_images=source_images)
-                        ig_status = f"Published 15s Reel (media ID `{ig_id}`)"
+                        ig_status = f"Published 1-min Reel (media ID `{ig_id}`)"
                         LOGGER.info("Posted successfully to Instagram Reels (media ID: %s).", ig_id)
                     else:
                         ig_id = publish_instagram_card(topic, ig_caption, source_images=source_images)

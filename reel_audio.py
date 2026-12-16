@@ -107,7 +107,7 @@ def _estimate_word_timings(text: str, total_duration: float, start_offset: float
     return result
 
 
-def _synthesize_edge_tts(text: str, voice_vibe: str, out_mp3: Path, rate_str: str = "+15%") -> list[dict[str, Any]]:
+def _synthesize_edge_tts(text: str, voice_vibe: str, out_mp3: Path, rate_str: str = "+10%") -> list[dict[str, Any]]:
     import edge_tts
 
     voice = EDGE_VOICES.get(voice_vibe, EDGE_VOICES["energetic_male"])
@@ -205,9 +205,11 @@ def _compute_beat_windows(
                 max(b_idx, int(round(acc_words * len(word_timings) / total_expected)) - 1),
             )
             cut_t = float(word_timings[mapped_idx]["end"]) + 0.06
-            # Enforce minimum 1.6s per beat so every scene is comfortable to read.
-            min_t = boundaries[-1] + 1.6
-            max_t = total_duration - (n_beats - 1 - b_idx) * 1.4
+            # Enforce comfortable screen time per beat so every scene is easy to digest.
+            min_beat = 2.6 if total_duration >= 30.0 else 1.5
+            tail_min = 2.4 if total_duration >= 30.0 else 1.4
+            min_t = boundaries[-1] + min_beat
+            max_t = total_duration - (n_beats - 1 - b_idx) * tail_min
             boundaries.append(round(max(min_t, min(max_t, cut_t)), 3))
         boundaries.append(round(total_duration, 3))
         return [(boundaries[i], boundaries[i + 1]) for i in range(n_beats)]
@@ -257,7 +259,7 @@ def synthesize_voiceover_and_timings(
         if provider_used == "offline_silent":
             try:
                 raw_mp3 = work_dir / "voice_edge.mp3"
-                word_timings = _synthesize_edge_tts(full_text, voice_vibe, raw_mp3, rate_str="+15%")
+                word_timings = _synthesize_edge_tts(full_text, voice_vibe, raw_mp3, rate_str="+10%")
                 duration = _convert_to_wav48(ffmpeg_bin, raw_mp3, voice_wav)
                 if not word_timings:
                     word_timings = _estimate_word_timings(full_text, duration)
@@ -266,14 +268,15 @@ def synthesize_voiceover_and_timings(
                 LOGGER.warning("[Reel Audio] edge-tts unavailable (%s); falling back to timed silent bed.", type(error).__name__)
 
     if not voice_wav.is_file():
-        # Offline/test fallback: clean 14.5s silent voice track + deterministic word timings.
-        duration = 14.5
+        # Offline/test fallback: proportional ~1-min silent voice track + deterministic word timings.
+        w_cnt = len(full_text.split()) if full_text else 38
+        duration = round(max(14.5, min(60.0, w_cnt / 2.75)), 2)
         n_samples = int(duration * SAMPLE_RATE)
         _write_stereo_wav(voice_wav, [0.0] * n_samples, [0.0] * n_samples)
-        word_timings = _estimate_word_timings(full_text or "Tech update preview", duration - 0.5)
+        word_timings = _estimate_word_timings(full_text or "Tech update preview", duration - 0.6)
 
-    # Add a sleek 0.65s tail so Beat 5's interactive card breathes cleanly before looping.
-    final_duration = round(max(10.0, min(18.5, duration + 0.65)), 3)
+    # Add a sleek 0.85s tail so the closing interactive card breathes cleanly before looping.
+    final_duration = round(max(12.0, min(72.0, duration + 0.85)), 3)
     beat_windows = _compute_beat_windows(beats, word_timings, final_duration)
 
     LOGGER.info(
@@ -296,10 +299,8 @@ def synthesize_voiceover_and_timings(
 
 
 def synthesize_bgm_wav(out_wav: Path, duration: float, mood: str = "clean_minimal", seed: int = 42) -> Path:
-    """Synthesize a clean, royalty-free stereo modern synth music bed tailored to the story genre."""
-    n = int(duration * SAMPLE_RATE)
-    left = [0.0] * n
-    right = [0.0] * n
+    """Synthesize a clean, royalty-free stereo modern synth score with dynamic multi-act arrangement."""
+    n = max(1, int(duration * SAMPLE_RATE))
     rng = random.Random(seed + 17)
 
     # Musical presets: (bpm, bass_roots_hz, chord_ratios, pluck_pattern_freqs)
@@ -313,22 +314,24 @@ def synthesize_bgm_wav(out_wav: Path, duration: float, mood: str = "clean_minima
     bpm, bass_roots, chord_ratios, plucks = presets.get(mood, presets["clean_minimal"])
     beat_sec = 60.0 / bpm
     step_sec = beat_sec / 2.0  # 8th-note grid
-
-    # 1) Warm stereo pad + gentle rhythmic sub-bass.
     bar_sec = beat_sec * 4.0
-    for i in range(n):
+    # Synthesize ONE seamless 4-bar dual-layer phrase (~8-10s), then arrange across the full 60s track!
+    phrase_n = max(1, min(n, int(round(bar_sec * len(bass_roots) * SAMPLE_RATE))))
+    base_l = [0.0] * phrase_n
+    base_r = [0.0] * phrase_n
+    drv_l = [0.0] * phrase_n
+    drv_r = [0.0] * phrase_n
+
+    for i in range(phrase_n):
         t = i / SAMPLE_RATE
         bar_idx = int(t // bar_sec) % len(bass_roots)
         root = bass_roots[bar_idx]
         beat_phase = (t % beat_sec) / beat_sec
         step_phase = (t % step_sec) / step_sec
 
-        # Smooth ducked sub-bass envelope on each beat.
+        # Layer A: Warm stereo pad + gentle rhythmic sub-bass (always present).
         bass_env = math.exp(-beat_phase * (3.6 if mood != "orbital_ambient" else 1.8)) * min(1.0, beat_phase * 28.0)
-        bass = math.sin(math.tau * root * t) * 0.30 + math.sin(math.tau * root * 2.0 * t) * 0.08
-        bass_sig = bass * bass_env
-
-        # Soft warm stereo fifth pad (subtle stereo detuning for studio width).
+        bass_sig = (math.sin(math.tau * root * t) * 0.28 + math.sin(math.tau * root * 2.0 * t) * 0.07) * bass_env
         pad_l = 0.0
         pad_r = 0.0
         for ratio in chord_ratios:
@@ -336,10 +339,10 @@ def synthesize_bgm_wav(out_wav: Path, duration: float, mood: str = "clean_minima
             pad_l += math.sin(math.tau * (f * 0.9985) * t)
             pad_r += math.sin(math.tau * (f * 1.0015) * t)
         pad_amp = 0.055 if mood != "orbital_ambient" else 0.085
-        pad_l *= pad_amp
-        pad_r *= pad_amp
+        base_l[i] = bass_sig + pad_l * pad_amp
+        base_r[i] = bass_sig + pad_r * pad_amp
 
-        # Crisp melodic pluck / marimba accent on selected 8th-note steps.
+        # Layer B: Energetic groove layer (melodic plucks + muted kick + crisp hat) modulated per act!
         step_idx = int(t // step_sec)
         pluck_sig = 0.0
         if mood != "orbital_ambient" and (step_idx % 2 == 0 or step_idx % 8 == 5):
@@ -347,24 +350,43 @@ def synthesize_bgm_wav(out_wav: Path, duration: float, mood: str = "clean_minima
             p_env = math.exp(-step_phase * 8.5) * min(1.0, step_phase * 60.0)
             pluck_sig = (math.sin(math.tau * pf * t) + 0.25 * math.sin(math.tau * pf * 2.0 * t)) * p_env * 0.12
 
-        # Soft muted kick on beats 1 & 3 + airy tick on offbeats.
         kick = 0.0
         if mood != "orbital_ambient" and (int(t // beat_sec) % 2 == 0) and beat_phase < 0.18:
             kt = beat_phase * beat_sec
             k_freq = 118.0 * math.exp(-kt * 24.0) + 42.0
-            kick = math.sin(math.tau * k_freq * kt) * math.exp(-kt * 22.0) * 0.28
+            kick = math.sin(math.tau * k_freq * kt) * math.exp(-kt * 22.0) * 0.26
 
         hat = 0.0
         if mood in {"cyber_pulse", "dark_tension", "arcade_drive"} and (step_idx % 2 == 1) and step_phase < 0.09:
-            hat = (rng.uniform(-1.0, 1.0)) * math.exp(-step_phase * 52.0) * 0.04
+            hat = rng.uniform(-1.0, 1.0) * math.exp(-step_phase * 52.0) * 0.038
 
-        fade_in = min(1.0, t / 0.25)
-        fade_out = min(1.0, max(0.0, (duration - t) / 0.45))
-        env = fade_in * fade_out
+        drv_l[i] = pluck_sig * 0.85 + kick + hat * 0.8
+        drv_r[i] = pluck_sig * 1.15 + kick + hat * 1.2
 
-        # Soft tanh saturation for warm polished sound.
-        left[i] = math.tanh((bass_sig + pad_l + pluck_sig * 0.85 + kick + hat * 0.8) * env)
-        right[i] = math.tanh((bass_sig + pad_r + pluck_sig * 1.15 + kick + hat * 1.2) * env)
+    # Arrange full duration with 4-act energy progression:
+    # 0-10% Intro build -> 10-72% Full Groove -> 72-86% Atmospheric Breakdown (Reality Check) -> 86-100% Climax Closer
+    left = [0.0] * n
+    right = [0.0] * n
+    fade_in_n = max(1, int(0.30 * SAMPLE_RATE))
+    fade_out_n = max(1, int(0.65 * SAMPLE_RATE))
+    for i in range(n):
+        p = i % phrase_n
+        frac = i / n
+        if frac < 0.10:
+            drv_gain = 0.35 + 6.5 * frac
+        elif frac < 0.72:
+            drv_gain = 1.0
+        elif frac < 0.86:
+            drv_gain = 0.28  # Reflective breakdown while explaining "The Catch"
+        else:
+            drv_gain = 1.05  # Punchy interactive finale
+        env = 1.0
+        if i < fade_in_n:
+            env *= i / fade_in_n
+        if i > n - fade_out_n:
+            env *= max(0.0, (n - i) / fade_out_n)
+        left[i] = math.tanh((base_l[p] + drv_l[p] * drv_gain) * env)
+        right[i] = math.tanh((base_r[p] + drv_r[p] * drv_gain) * env)
 
     return _write_stereo_wav(out_wav, left, right)
 
@@ -424,15 +446,19 @@ def synthesize_sfx_wav(
     add_sub_drop(0.0, dur_s=0.22, amp=0.45, f0=130.0, f1=44.0)
     add_whoosh(0.05, span_s=0.14, amp=0.26)
 
-    # Scene cut transitions across beats 2..5.
+    # Scene cut transitions across all beats (supports both 5-beat & 8-beat Reels).
+    num_beat_idx = 4 if len(beat_windows) >= 7 else 2
     for b_idx in range(1, len(beat_windows)):
         cut_t = beat_windows[b_idx][0]
-        add_whoosh(cut_t, span_s=0.24, amp=0.34, pan=(-0.25 if b_idx % 2 else 0.25))
-        if b_idx == 2:
-            # Beat 3 (Big Proof / Stat slam): deep sub-bass drop.
-            add_sub_drop(cut_t, dur_s=0.34, amp=0.56, f0=112.0, f1=34.0)
+        add_whoosh(cut_t, span_s=0.22, amp=0.30, pan=(-0.25 if b_idx % 2 else 0.25))
+        if b_idx == num_beat_idx:
+            # Big Numbers / Stat slam: deep sub-bass drop.
+            add_sub_drop(cut_t, dur_s=0.34, amp=0.54, f0=112.0, f1=34.0)
+        elif len(beat_windows) >= 7 and b_idx == len(beat_windows) - 2:
+            # Reality Check / Catch beat: subtle single alert chime.
+            add_chime(cut_t + 0.04, (523.25,), amp=0.16)
         elif b_idx == len(beat_windows) - 1:
-            # Beat 5 (Interactive Vote / Pause card): crisp double UI confirmation chime.
+            # Final Interactive Vote / Pause card: crisp double UI confirmation chime.
             add_chime(cut_t + 0.04, (659.25, 987.77), amp=0.24)
 
     # Final 0.55s: subtle loop riser into 0.0s.
