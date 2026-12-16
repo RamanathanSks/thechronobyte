@@ -1,9 +1,9 @@
 # Official news sources
 
-The bot checks 29 endpoints: 24 RSS/Atom feeds and five official newsrooms or
-sitemaps. All links below belong to the publisher. Configuration lives in
-[`news_sources.py`](news_sources.py); source checks are described in
-[`README.md`](README.md#sources-and-accuracy).
+The bot checks **46 approved endpoints** (29 primary company feeds/newsrooms/sitemaps
+listed below plus 17 curated tech, gaming, and mobile outlets). All links belong to
+their publisher. Configuration lives in [`poster/news/catalog.py`](poster/news/catalog.py);
+source checks are described in [`README.md`](README.md#sources-and-accuracy).
 
 ## AI, research and cloud
 

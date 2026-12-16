@@ -1,0 +1,10 @@
+/* Reel HUD theme: studio_glass */
+
+.card-shell {
+  border-radius: 28px;
+  background: rgba(10, 12, 18, 0.84);
+  border: 1.5px solid rgba(var(--pop-rgb), 0.52);
+  box-shadow: 0 26px 68px rgba(0, 0, 0, 0.64);
+}
+.hook-h1 { font-family: 'Anton', Impact, sans-serif; text-transform: uppercase; letter-spacing: 0.012em; }
+.vote-btn { border-radius: 20px; }

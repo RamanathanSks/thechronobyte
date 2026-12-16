@@ -1,4 +1,4 @@
-sname: Twice-daily tech, gaming & space news (Threads & Instagram)
+name: Twice-daily tech, gaming & space news (Threads & Instagram)
 
 on:
   schedule:
@@ -91,4 +91,4 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-        run: python post_daily.py
+        run: python -m poster

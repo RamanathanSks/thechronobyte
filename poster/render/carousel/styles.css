@@ -1,0 +1,1013 @@
+/* Shared styles for all 7 HTML5/CSS3 Instagram carousel themes (1080x1350). */
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: var(--card-w);
+  height: var(--card-h);
+  overflow: hidden;
+  background: var(--obsidian);
+  color: #f6f7f9;
+  font-family: 'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+.slide {
+  position: relative;
+  width: var(--card-w);
+  height: var(--card-h);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--obsidian);
+}
+/* Subtle analog film grain via inline SVG turbulence */
+.grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.055;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  z-index: 40;
+}
+.photo-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 34%;
+  display: block;
+  filter: contrast(1.05) saturate(1.06);
+}
+.photo-smart {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #08090c;
+}
+.photo-blur-bg {
+  position: absolute;
+  inset: -30px;
+  width: calc(100% + 60px);
+  height: calc(100% + 60px);
+  object-fit: cover;
+  filter: blur(36px) brightness(0.42) saturate(1.25);
+  transform: scale(1.08);
+}
+.photo-contain-fg {
+  position: relative;
+  z-index: 2;
+  max-width: 90%;
+  max-height: 86%;
+  object-fit: contain;
+  border-radius: 18px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65);
+}
+.abstract-backdrop {
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(circle at 22% 24%, rgba(var(--pop-rgb), 0.36), transparent 52%),
+    radial-gradient(circle at 82% 70%, rgba(var(--wash-rgb), 0.34), transparent 55%),
+    linear-gradient(155deg, #0b0d14 0%, var(--deep) 55%, #06070a 100%);
+}
+
+/* Minimal floating micro-chrome (ZERO newsletter mastheads or footer bars) */
+.top-chrome {
+  position: absolute;
+  top: 44px;
+  left: 52px;
+  right: 52px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.micro-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.68);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+.micro-tag .dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--pop);
+  box-shadow: 0 0 12px rgba(var(--pop-rgb), 0.9);
+}
+.micro-tag.rumor {
+  background: rgba(245, 158, 11, 0.94);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #0b0905;
+}
+.micro-tag.rumor .dot {
+  background: #0b0905;
+  box-shadow: none;
+}
+.micro-tag.light-tag {
+  background: #111216;
+  color: #f6f5f0;
+  border: none;
+}
+.slide-counter {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.86);
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.56);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.slide-counter.light-counter {
+  background: rgba(17, 18, 22, 0.08);
+  color: #141519;
+  border-color: rgba(17, 18, 22, 0.16);
+}
+
+.bottom-mark {
+  position: absolute;
+  bottom: 34px;
+  left: 54px;
+  right: 54px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.62);
+}
+.bottom-mark.centered {
+  justify-content: center;
+  gap: 18px;
+}
+.bottom-mark.light-mark {
+  color: rgba(18, 20, 24, 0.58);
+}
+.swipe-arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: rgba(255, 255, 255, 0.78);
+}
+.swipe-arrow.light-arrow {
+  color: #121418;
+}
+
+/* Highlight treatments per style */
+.hl {
+  color: var(--pop);
+}
+.hl-glow {
+  color: var(--pop);
+  text-shadow: 0 0 38px rgba(var(--pop-rgb), 0.32);
+}
+.hl-marker {
+  display: inline;
+  background: var(--pop);
+  color: var(--on-pop);
+  padding: 2px 14px 4px 14px;
+  border-radius: 6px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.hl-serif {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  color: var(--pop);
+  font-size: 1.14em;
+  letter-spacing: -0.01em;
+}
+.hl-swiss {
+  display: inline;
+  background: var(--pop);
+  color: var(--on-pop);
+  padding: 0 12px 3px 12px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* ======================================================================
+   COVER SYSTEM 1: pubity_flash (Viral Full-Bleed Breaking Poster)
+   ====================================================================== */
+.cover-pubity .bg-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.cover-pubity .scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background:
+    linear-gradient(180deg, rgba(6,7,10,0.48) 0%, rgba(6,7,10,0.0) 24%, rgba(6,7,10,0.12) 44%, rgba(6,7,10,0.82) 70%, rgba(6,7,10,0.97) 90%, #06070a 100%);
+}
+.cover-pubity .content {
+  position: relative;
+  z-index: 10;
+  margin-top: auto;
+  padding: 0 56px 104px 56px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.cover-pubity .accent-rule {
+  width: 72px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--pop);
+  margin-bottom: 26px;
+  box-shadow: 0 0 24px rgba(var(--pop-rgb), 0.7);
+}
+.cover-pubity h1 {
+  font-family: 'Anton', Impact, 'Arial Black', sans-serif;
+  font-weight: 400;
+  text-transform: uppercase;
+  line-height: 1.04;
+  letter-spacing: 0.015em;
+  color: #ffffff;
+  text-shadow: 0 8px 34px rgba(0, 0, 0, 0.72);
+  max-width: 960px;
+}
+.cover-pubity .subline {
+  margin-top: 22px;
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.38;
+  color: rgba(240, 242, 246, 0.84);
+  max-width: 820px;
+}
+
+/* ======================================================================
+   COVER SYSTEM 2: complex_highlight (Hypebeast / Complex Marker Drop)
+   ====================================================================== */
+.cover-complex .bg-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.cover-complex .scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background:
+    linear-gradient(180deg, rgba(8,8,12,0.52) 0%, rgba(8,8,12,0.06) 28%, rgba(8,8,12,0.22) 48%, rgba(8,8,12,0.88) 74%, #08080c 96%);
+}
+.cover-complex .content {
+  position: relative;
+  z-index: 10;
+  margin-top: auto;
+  padding: 0 58px 104px 58px;
+}
+.cover-complex h1 {
+  font-family: 'Syne', 'Plus Jakarta Sans', sans-serif;
+  font-weight: 800;
+  line-height: 1.14;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+  text-shadow: 0 6px 26px rgba(0, 0, 0, 0.55);
+}
+.cover-complex .subline {
+  margin-top: 22px;
+  font-size: 25px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: rgba(236, 238, 244, 0.84);
+  max-width: 860px;
+}
+
+/* ======================================================================
+   COVER SYSTEM 3: verge_magazine (Editorial Serif + Grotesk Magazine)
+   ====================================================================== */
+.cover-verge .bg-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.cover-verge .scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background:
+    radial-gradient(circle at 50% 25%, transparent 20%, rgba(8,10,15,0.45) 100%),
+    linear-gradient(180deg, rgba(8,10,15,0.45) 0%, transparent 25%, rgba(8,10,15,0.18) 46%, rgba(8,10,15,0.88) 73%, #080a0f 94%);
+}
+.cover-verge .content {
+  position: relative;
+  z-index: 10;
+  margin-top: auto;
+  padding: 0 60px 104px 60px;
+}
+.cover-verge h1 {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+  color: #ffffff;
+}
+.cover-verge .subline {
+  margin-top: 24px;
+  padding-left: 20px;
+  border-left: 3px solid var(--pop);
+  font-size: 25px;
+  font-weight: 400;
+  line-height: 1.42;
+  color: rgba(235, 238, 244, 0.86);
+  max-width: 840px;
+}
+
+/* ======================================================================
+   COVER SYSTEM 4: cyber_bento (Apple / Nothing Dark Studio Showcase)
+   ====================================================================== */
+.cover-bento {
+  background:
+    radial-gradient(circle at 18% 12%, rgba(var(--pop-rgb), 0.24), transparent 46%),
+    radial-gradient(circle at 86% 84%, rgba(var(--wash-rgb), 0.22), transparent 50%),
+    #07080d;
+  padding: 118px 52px 92px 52px;
+  gap: 34px;
+}
+.cover-bento .hero-frame {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 580px;
+  border-radius: 30px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 36px 90px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(var(--pop-rgb), 0.12);
+  background: #0d0f17;
+}
+.cover-bento .copy-block {
+  flex: 0 0 auto;
+}
+.cover-bento h1 {
+  font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+  font-weight: 700;
+  line-height: 1.07;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+}
+.cover-bento .subline {
+  margin-top: 18px;
+  font-size: 24px;
+  line-height: 1.4;
+  color: rgba(218, 222, 232, 0.8);
+}
+
+/* ======================================================================
+   COVER SYSTEM 5: cinema_spotlight (Gaming / Film Poster Drop)
+   ====================================================================== */
+.cover-cinema .bg-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.cover-cinema .scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background:
+    radial-gradient(ellipse at 50% 34%, rgba(var(--pop-rgb), 0.10) 0%, transparent 56%),
+    linear-gradient(180deg, rgba(4,5,8,0.68) 0%, rgba(4,5,8,0.05) 26%, rgba(4,5,8,0.08) 48%, rgba(4,5,8,0.88) 76%, #040508 95%);
+}
+.cover-cinema .content {
+  position: relative;
+  z-index: 10;
+  margin-top: auto;
+  padding: 0 58px 110px 58px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.cover-cinema h1 {
+  font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+  font-weight: 700;
+  text-transform: uppercase;
+  line-height: 1.04;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+  text-shadow: 0 12px 44px rgba(0, 0, 0, 0.85);
+}
+.cover-cinema .subline {
+  margin-top: 20px;
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: rgba(232, 235, 242, 0.8);
+  max-width: 820px;
+}
+
+/* ======================================================================
+   COVER SYSTEM 6: swiss_brutalist (High-Contrast Bone Swiss Poster)
+   ====================================================================== */
+.cover-swiss {
+  background: var(--light-bg);
+  color: #111216;
+}
+.cover-swiss .top-text {
+  padding: 118px 52px 34px 52px;
+  flex: 0 0 auto;
+}
+.cover-swiss h1 {
+  font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+  color: #111216;
+}
+.cover-swiss .subline {
+  margin-top: 16px;
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.38;
+  color: rgba(17, 18, 22, 0.72);
+}
+.cover-swiss .photo-slab {
+  flex: 1 1 auto;
+  margin: 0 36px 86px 36px;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 2.5px solid #111216;
+}
+
+/* ======================================================================
+   COVER SYSTEM 7: social_breaking (Clean Modern Breaking Social Drop)
+   ====================================================================== */
+.cover-social {
+  background:
+    radial-gradient(circle at 80% 10%, rgba(var(--pop-rgb), 0.16), transparent 44%),
+    #0b0c10;
+}
+.cover-social .top-text {
+  padding: 122px 54px 34px 54px;
+  flex: 0 0 auto;
+}
+.cover-social h1 {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+}
+.cover-social .photo-slab {
+  flex: 1 1 auto;
+  margin: 0 40px 88px 40px;
+  border-radius: 26px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.55);
+}
+
+/* ======================================================================
+   INNER SLIDE LAYOUTS (Zero Corporate Boxes — Pure Modern IG Visual Beats)
+   ====================================================================== */
+/* Unique per-slide visual headers & backdrops (ZERO hero reuse across slides) */
+.inner-mesh {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.inner-top-bleed {
+  position: relative;
+  width: 100%;
+  height: 500px;
+  flex: 0 0 500px;
+  overflow: hidden;
+  z-index: 2;
+}
+.inner-top-bleed::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(7,8,12,0.46) 0%, transparent 30%, rgba(7,8,12,0.18) 56%, var(--obsidian) 100%);
+  z-index: 3;
+}
+.inner-light .inner-top-bleed::after {
+  background: linear-gradient(180deg, rgba(17,18,22,0.22) 0%, transparent 36%, rgba(243,241,234,0.12) 64%, var(--light-bg) 100%);
+}
+.inner-visual-window {
+  width: 100%;
+  height: 300px;
+  flex: 0 0 300px;
+  border-radius: 24px;
+  overflow: hidden;
+  margin-bottom: 26px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.48);
+}
+.inner-light .inner-visual-window {
+  border: 2px solid #111216;
+  box-shadow: none;
+}
+.closer-photo-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+}
+.closer-photo-bg .photo-cover {
+  filter: brightness(0.36) contrast(1.08) saturate(1.12);
+}
+.closer-photo-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(7,8,12,0.34) 0%, rgba(7,8,12,0.86) 100%);
+}
+.inner-light {
+  background: var(--light-bg);
+  color: #111216;
+}
+
+/* Inner Layout A: photo_caption (Full-Bleed Secondary / Feature Photo Beat) */
+.inner-photo .bg-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.inner-photo .scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background:
+    linear-gradient(180deg, rgba(7,8,12,0.52) 0%, transparent 24%, rgba(7,8,12,0.16) 44%, rgba(7,8,12,0.90) 72%, #07080c 94%);
+}
+.inner-photo .copy {
+  position: relative;
+  z-index: 10;
+  margin-top: auto;
+  padding: 0 58px 104px 58px;
+}
+.inner-kicker {
+  display: inline-block;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--pop);
+  margin-bottom: 18px;
+}
+.inner-light .inner-kicker {
+  color: var(--ink-accent);
+}
+.inner-photo h2 {
+  font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+  font-size: 56px;
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+}
+.inner-photo p {
+  margin-top: 20px;
+  font-size: 29px;
+  font-weight: 500;
+  line-height: 1.44;
+  color: rgba(236, 238, 244, 0.88);
+  max-width: 920px;
+}
+
+/* Inner Layout B: big_stat (Giant Keynote Hero Number) */
+.inner-stat .body-wrap {
+  position: relative;
+  z-index: 10;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 120px 64px 110px 64px;
+}
+.stat-figure {
+  font-family: 'Anton', 'Space Grotesk', sans-serif;
+  font-size: 188px;
+  line-height: 0.96;
+  letter-spacing: -0.02em;
+  color: var(--pop);
+  text-shadow: 0 18px 60px rgba(var(--pop-rgb), 0.34);
+  margin: 8px 0 20px 0;
+}
+.inner-light .stat-figure {
+  color: #111216;
+  text-shadow: none;
+}
+.stat-label {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffffff;
+  margin-bottom: 34px;
+}
+.inner-light .stat-label {
+  color: var(--ink-accent);
+}
+.stat-divider {
+  width: 96px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--pop);
+  margin-bottom: 34px;
+}
+.inner-stat p {
+  font-size: 34px;
+  font-weight: 500;
+  line-height: 1.44;
+  color: rgba(242, 244, 248, 0.92);
+  max-width: 900px;
+}
+.inner-light.inner-stat p {
+  color: #1d1f24;
+}
+
+/* Inner Layout C: bento_facts (Modern Apple / Nothing Glass Bento Grid) */
+.inner-bento .body-wrap {
+  position: relative;
+  z-index: 10;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 132px 54px 104px 54px;
+}
+.inner-bento h2 {
+  font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+  font-size: 52px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.028em;
+  margin-bottom: 38px;
+  color: #ffffff;
+}
+.inner-light.inner-bento h2 {
+  color: #111216;
+}
+.bento-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 22px;
+}
+.bento-tile {
+  padding: 36px 34px;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.065);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 18px;
+  min-height: 215px;
+}
+.bento-tile.span-2 {
+  grid-column: span 2;
+  min-height: 195px;
+  background: linear-gradient(135deg, rgba(var(--pop-rgb), 0.16) 0%, rgba(255, 255, 255, 0.06) 100%);
+  border-color: rgba(var(--pop-rgb), 0.36);
+}
+.inner-light .bento-tile {
+  background: #ffffff;
+  border: 2px solid #111216;
+}
+.inner-light .bento-tile.span-2 {
+  background: var(--pop);
+  border-color: #111216;
+}
+.bento-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--pop);
+  margin-bottom: 16px;
+}
+.inner-light .bento-label {
+  color: var(--ink-accent);
+}
+.inner-light .bento-tile.span-2 .bento-label {
+  color: var(--on-pop);
+  opacity: 0.78;
+}
+.bento-val {
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.34;
+  color: #f6f7fa;
+}
+.inner-light .bento-val {
+  color: #111216;
+}
+.inner-light .bento-tile.span-2 .bento-val {
+  color: var(--on-pop);
+}
+
+/* Inner Layout D: bold_statement (Editorial Pull-Beat / High-Impact Statement) */
+.inner-statement .body-wrap {
+  position: relative;
+  z-index: 10;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 130px 64px 110px 64px;
+}
+.inner-statement h2 {
+  font-family: 'Syne', 'Space Grotesk', sans-serif;
+  font-size: 66px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+}
+.inner-light.inner-statement h2 {
+  color: #111216;
+}
+.inner-statement .accent-line {
+  width: 88px;
+  height: 5px;
+  background: var(--pop);
+  border-radius: 3px;
+  margin: 36px 0;
+}
+.inner-statement p {
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 1.46;
+  color: rgba(236, 239, 246, 0.88);
+  max-width: 900px;
+}
+.inner-light.inner-statement p {
+  color: #202228;
+}
+
+/* Inner Layout E: versus_split (Sharp Two-Side Contrast / Pros vs Catch) */
+.inner-versus .body-wrap {
+  position: relative;
+  z-index: 10;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 132px 54px 104px 54px;
+}
+.inner-versus h2 {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 52px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  margin-bottom: 40px;
+  color: #ffffff;
+}
+.inner-light.inner-versus h2 {
+  color: #111216;
+}
+.vs-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+.vs-col {
+  padding: 40px 34px;
+  border-radius: 26px;
+  min-height: 350px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 28px;
+}
+.vs-col.left {
+  background: linear-gradient(160deg, rgba(var(--pop-rgb), 0.22) 0%, rgba(255,255,255,0.06) 100%);
+  border: 1px solid rgba(var(--pop-rgb), 0.42);
+}
+.vs-col.right {
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.inner-light .vs-col.left {
+  background: var(--pop);
+  color: var(--on-pop);
+  border: 2px solid #111216;
+}
+.inner-light .vs-col.right {
+  background: #ffffff;
+  color: #111216;
+  border: 2px solid #111216;
+}
+.vs-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--pop);
+  margin-bottom: 24px;
+}
+.vs-col.right .vs-tag {
+  color: rgba(255, 255, 255, 0.72);
+}
+.inner-light .vs-col.left .vs-tag {
+  color: var(--on-pop);
+}
+.inner-light .vs-col.right .vs-tag {
+  color: #111216;
+  opacity: 0.68;
+}
+.vs-text {
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: #ffffff;
+}
+.inner-light .vs-col.left .vs-text {
+  color: var(--on-pop);
+}
+.inner-light .vs-col.right .vs-text {
+  color: #111216;
+}
+
+/* ======================================================================
+   CLOSING SLIDE (Clean Conversational Closer — Zero Corporate Clutter)
+   ====================================================================== */
+.inner-closer .body-wrap {
+  position: relative;
+  z-index: 10;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 130px 72px 110px 72px;
+}
+.closer-eyebrow {
+  display: inline-block;
+  padding: 10px 24px;
+  border-radius: 999px;
+  background: var(--pop);
+  color: var(--on-pop);
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  margin-bottom: 40px;
+}
+.inner-closer h2 {
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 62px;
+  font-weight: 800;
+  line-height: 1.14;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  max-width: 900px;
+}
+.inner-light.inner-closer h2 {
+  color: #111216;
+}
+.closer-handle {
+  margin-top: 52px;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 30px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 24px;
+  font-weight: 700;
+  color: #ffffff;
+}
+.inner-light .closer-handle {
+  background: #111216;
+  color: #f6f5f0;
+  border-color: #111216;
+}
+.closer-sub {
+  margin-top: 24px;
+  font-size: 21px;
+  font-weight: 500;
+  color: rgba(226, 230, 238, 0.64);
+}
+.inner-light .closer-sub {
+  color: rgba(17, 18, 22, 0.62);
+}
+/* Compact variants when slide showcases its own crisp visual window/bleed */
+.inner-stat.with-photo .body-wrap {
+  padding: 16px 64px 96px 64px;
+  justify-content: flex-start;
+}
+.inner-stat.with-photo .stat-figure {
+  font-size: 152px;
+  margin: 4px 0 14px 0;
+}
+.inner-stat.with-photo .stat-label {
+  font-size: 28px;
+  margin-bottom: 22px;
+}
+.inner-stat.with-photo .stat-divider {
+  margin-bottom: 22px;
+}
+.inner-stat.with-photo p {
+  font-size: 30px;
+  line-height: 1.38;
+}
+.inner-bento.with-photo .body-wrap {
+  padding: 112px 54px 92px 54px;
+  justify-content: flex-start;
+}
+.inner-bento.with-photo h2 {
+  font-size: 44px;
+  margin-bottom: 22px;
+}
+.inner-bento.with-photo .bento-grid {
+  gap: 16px;
+}
+.inner-bento.with-photo .bento-tile {
+  padding: 24px 26px;
+  min-height: 160px;
+  gap: 10px;
+  border-radius: 22px;
+}
+.inner-bento.with-photo .bento-tile.span-2 {
+  min-height: 140px;
+}
+.inner-bento.with-photo .bento-label {
+  margin-bottom: 6px;
+  font-size: 15px;
+}
+.inner-bento.with-photo .bento-val {
+  font-size: 25px;
+  line-height: 1.3;
+}
+.inner-versus.with-photo .body-wrap {
+  padding: 112px 54px 92px 54px;
+  justify-content: flex-start;
+}
+.inner-versus.with-photo h2 {
+  font-size: 44px;
+  margin-bottom: 24px;
+}
+.inner-versus.with-photo .vs-col {
+  padding: 28px 28px;
+  min-height: 245px;
+  gap: 16px;
+  border-radius: 22px;
+}
+.inner-versus.with-photo .vs-tag {
+  margin-bottom: 8px;
+}
+.inner-versus.with-photo .vs-text {
+  font-size: 27px;
+  line-height: 1.34;
+}
+.inner-statement.with-photo .body-wrap {
+  padding: 20px 64px 96px 64px;
+  justify-content: flex-start;
+}
+.inner-statement.with-photo h2 {
+  font-size: 52px;
+  line-height: 1.1;
+}
+.inner-statement.with-photo .accent-line {
+  margin: 24px 0;
+}
+.inner-statement.with-photo p {
+  font-size: 28px;
+  line-height: 1.4;
+}

@@ -1,20 +1,29 @@
 """Offline unit tests for Gemini AI Creative Director and HTML5/CSS3 viral IG renderer."""
 
-from datetime import datetime, timezone
+from __future__ import annotations
+
+import base64
+import io
 import json
 import os
-from pathlib import Path
+import re
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch
 
-from PIL import Image
 import requests
+from PIL import Image, ImageDraw
 
-import ai_director
-import card_generator as cg
-import html_renderer
-import post_daily as bot
+from poster import cli, pipeline, reporting
+from poster.ai import images as ai_images
+from poster.ai import llm
+from poster.content import storyboard
+from poster.news import parsing, trends
+from poster.render import browser, palette
+from poster.render.carousel import builder as carousel_builder
+from poster.render.carousel import html as carousel_html
+from poster.utils import imaging
 
 
 class AIDirectorAndHtmlRendererTests(unittest.TestCase):
@@ -94,8 +103,8 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
             self._resp({"error": {"code": 429, "message": "Rate limited"}}, status=429),
             self._resp({"candidates": [{"content": {"parts": [{"text": json.dumps(ai_payload)}]}}]}, status=200),
         ]
-        with patch.object(ai_director.requests, "post", side_effect=resps) as post:
-            direction = ai_director.direct_story(self.topic, source_images_count=2, allow_ai=True)
+        with patch.object(llm.requests, "post", side_effect=resps) as post:
+            direction = storyboard.direct_story(self.topic, source_images_count=2, allow_ai=True)
 
         self.assertEqual(post.call_count, 2)
         for call in post.call_args_list:
@@ -113,8 +122,8 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
         self.assertIn("rumor", direction["closer"]["subtext"].lower())
 
     def test_local_storyboard_strips_first_person_pr_and_avoids_boilerplate(self):
-        board = ai_director.build_local_storyboard(self.topic, source_images_count=1)
-        self.assertIn(board["style"], ai_director.VIRAL_STYLES)
+        board = storyboard.build_local_storyboard(self.topic, source_images_count=1)
+        self.assertIn(board["style"], storyboard.VIRAL_STYLES)
         self.assertIn("==", board["cover"]["headline"])
         serialized = json.dumps(board).lower()
         self.assertNotIn("key takeaways", serialized)
@@ -125,11 +134,11 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
     def test_html_builder_covers_all_seven_viral_styles_and_escapes_html(self):
         hero = Image.new("RGB", (1400, 900), (220, 64, 140))
         tall_phone = Image.new("RGB", (500, 1100), (30, 80, 210))
-        palette = cg._resolve_live_palette([{"image": hero}], None, 77)
+        pal = palette.resolve_live_palette([{"image": hero}], None, 77)
         xss_topic = {**self.topic, "text": "<script>alert(1)</script> Apple testing ==new lens=="}
 
         rendered_covers = set()
-        for style in ai_director.VIRAL_STYLES:
+        for style in storyboard.VIRAL_STYLES:
             board = {
                 "provider": "gemini:gemini-2.5-flash",
                 "style": style,
@@ -145,10 +154,10 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
                 ],
                 "closer": {"eyebrow": "REAL TALK", "question": "Upgrading or skipping?", "subtext": "Unconfirmed rumor"},
             }
-            docs = html_renderer.build_carousel_html_docs(
+            docs = carousel_html.build_carousel_html_docs(
                 xss_topic,
                 board,
-                palette,
+                pal,
                 [{"image": hero}, {"image": tall_phone}],
                 allow_remote_fonts=False,
             )
@@ -161,14 +170,14 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
             self.assertNotIn("KEY TAKEAWAYS", combined)
             self.assertNotIn("FULL ARTICLE &amp; DISCUSSION", combined)
             self.assertIn("photo-smart", docs[1])  # Tall phone screenshot gets smart blurred-ambient frame.
-        self.assertEqual(len(rendered_covers), len(ai_director.VIRAL_STYLES))
+        self.assertEqual(len(rendered_covers), len(storyboard.VIRAL_STYLES))
 
     def test_chrome_html_engine_renders_exact_1080x1350_jpegs_offline(self):
-        if not html_renderer.find_chromium_binary():
+        if not browser.find_chromium_binary():
             self.skipTest("No Chromium/Chrome binary installed in test environment")
         hero = Image.new("RGB", (1400, 900), (24, 110, 220))
         with tempfile.TemporaryDirectory() as tmpdir:
-            slides = cg.render_news_carousel(
+            slides = carousel_builder.render_news_carousel(
                 self.topic,
                 tmpdir,
                 theme="pubity_flash",
@@ -182,7 +191,7 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
                 with Image.open(p) as img:
                     self.assertEqual((img.format, img.size, img.mode), ("JPEG", (1080, 1350), "RGB"))
 
-    def test_post_daily_uses_gemini_direction_once_and_never_leaks_key(self):
+    def test_pipeline_uses_gemini_direction_once_and_never_leaks_key(self):
         os.environ.update({
             "DRY_RUN": "true",
             "ENABLE_THREADS": "true",
@@ -201,30 +210,27 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
             "threads_posts": ["👀 Rumor: Apple is reportedly testing a variable aperture camera for iPhone 18 Pro. Worth waiting for?"],
         }
         with (
-            patch.object(bot, "get_topic_of_the_day", return_value={**self.topic}),
-            patch.object(ai_director, "direct_story", return_value=fake_dir) as director,
+            patch.object(pipeline, "get_topic_of_the_day", return_value={**self.topic}),
+            patch.object(storyboard, "direct_story", return_value=fake_dir) as director,
             self.assertLogs(level="INFO") as logs,
         ):
-            rc = bot.main([])
+            rc = cli.main([])
         self.assertEqual(rc, 0)
         director.assert_called_once()
         combined = " ".join(logs.output)
         self.assertIn("mechanical aperture lens", combined)
         self.assertNotIn("super-secret-gemini-key", combined)
 
-        # Verify _format_runtime_error redacts GEMINI_API_KEY cleanly too.
+        # Verify format_runtime_error redacts GEMINI_API_KEY cleanly too.
         err_resp = self._resp({"error": {"code": 403, "message": "Invalid key super-secret-gemini-key"}}, status=403)
-        formatted = bot._format_runtime_error(requests.HTTPError(response=err_resp))
+        formatted = reporting.format_runtime_error(requests.HTTPError(response=err_resp))
         self.assertNotIn("super-secret-gemini-key", formatted)
         self.assertIn("[REDACTED]", formatted)
 
     def test_zero_duplicate_images_across_all_slides_even_with_single_source_photo(self):
-        import re as _re
-        from PIL import ImageDraw
-
         hero = Image.new("RGB", (1200, 800), (20, 40, 120))
         ImageDraw.Draw(hero).rectangle((200, 150, 950, 650), fill=(240, 90, 160))
-        palette = cg._resolve_live_palette([{"image": hero}], None, 99)
+        pal = palette.resolve_live_palette([{"image": hero}], None, 99)
         board = {
             "provider": "gemini:gemini-2.5-flash",
             "style": "pubity_flash",
@@ -255,10 +261,10 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
             ],
             "closer": {"eyebrow": "BE HONEST", "question": "Upgrading next year?", "subtext": "Unconfirmed rumor"},
         }
-        docs = html_renderer.build_carousel_html_docs(
+        docs = carousel_html.build_carousel_html_docs(
             self.topic,
             board,
-            palette,
+            pal,
             [{"image": hero}],
             max_slides=5,
             allow_remote_fonts=False,
@@ -268,31 +274,26 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
 
         seen_uris: list[str] = []
         for idx, doc in enumerate(docs):
-            uris = set(_re.findall(r"data:image/jpeg;base64,[A-Za-z0-9+/=]+", doc))
+            uris = set(re.findall(r"data:image/jpeg;base64,[A-Za-z0-9+/=]+", doc))
             if idx == 0:
                 self.assertEqual(len(uris), 1)
             for u in uris:
                 self.assertNotIn(u, seen_uris, f"Slide {idx + 1} reused an image from an earlier slide!")
                 seen_uris.append(u)
 
-        motifs = _re.findall(r'data-svg-motif="([^"]+)"', "\n".join(docs[1:]))
+        motifs = re.findall(r'data-svg-motif="([^"]+)"', "\n".join(docs[1:]))
         self.assertEqual(len(motifs), len(set(motifs)), f"Duplicate SVG fallback motifs found: {motifs}")
 
     def test_crop_aware_dedup_and_ai_companion_fill_across_gemini_and_flux(self):
-        import base64
-        import io
-        from PIL import ImageDraw
-
-        # Create a textured hero image and a 4:3 responsive center crop of that EXACT same photo.
         hero = Image.new("RGB", (1600, 900), (18, 28, 68))
         d = ImageDraw.Draw(hero)
         d.ellipse((420, 180, 1180, 740), fill=(235, 70, 130))
         d.rectangle((620, 320, 980, 580), fill=(250, 210, 60))
         hero_crop_4x3 = hero.crop((200, 0, 1400, 900))
         self.assertTrue(
-            ai_director.are_visuals_duplicate(
-                ai_director.visual_signature(hero),
-                ai_director.visual_signature(hero_crop_4x3),
+            imaging.are_visuals_duplicate(
+                imaging.visual_signature(hero),
+                imaging.visual_signature(hero_crop_4x3),
             )
         )
 
@@ -309,7 +310,7 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
         ai_img_2.save(buf2, format="JPEG")
 
         os.environ["GEMINI_API_KEY"] = "secret-gem-img-key"
-        board = ai_director.build_local_storyboard(self.topic, source_images_count=1)
+        board = storyboard.build_local_storyboard(self.topic, source_images_count=1)
         board["slides"] = board["slides"][:1]  # Total 3 slides: Cover + 1 Inner + Closer
 
         gem_ok = self._resp({"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": b64_1}}]}}]})
@@ -320,11 +321,11 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
         flux_resp.headers["Content-Type"] = "image/jpeg"
 
         with (
-            patch.object(ai_director.requests, "post", side_effect=[gem_ok, gem_429, gem_429]) as post_mock,
-            patch.object(ai_director.requests, "get", return_value=flux_resp),
-            patch.object(ai_director.time, "sleep"),
+            patch.object(ai_images.requests, "post", side_effect=[gem_ok, gem_429, gem_429]) as post_mock,
+            patch.object(ai_images.requests, "get", return_value=flux_resp),
+            patch.object(ai_images.time, "sleep"),
         ):
-            slots = ai_director.populate_unique_slide_images(
+            slots = ai_images.populate_unique_slide_images(
                 self.topic,
                 board,
                 [{"image": hero}, {"image": hero_crop_4x3}],  # Crop must be rejected!
@@ -342,9 +343,7 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
             self.assertEqual(call.kwargs["headers"]["x-goog-api-key"], "secret-gem-img-key")
 
     def test_article_image_stem_dedup_and_title_only_trending_tag_guard(self):
-        import news_sources as ns
-
-        parser = ns.ArticleEvidence()
+        parser = parsing.ArticleEvidence()
         parser.meta_images = [
             ("og:image", "https://www.techspot.com/images/hero-1200x675.jpg"),
             ("twitter:image", "https://www.techspot.com/images/hero-1200x630.jpg"),
@@ -355,7 +354,7 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
             "https://www.techspot.com/images/watch-pairing.jpg",
             "https://www.techspot.com/images/gps-run-map.jpg",
         ]
-        ordered = ns.collect_article_images(parser, "https://www.techspot.com/news/123/")
+        ordered = parsing.collect_article_images(parser, "https://www.techspot.com/news/123/")
         self.assertEqual(
             ordered[:3],
             [
@@ -370,7 +369,7 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
             "text": "Someone finally made Samsung's Galaxy Watch 7 work with an iPhone",
             "paragraphs": ["The developer used Claude to inspect Bluetooth logs during pairing."],
         }
-        chosen_tag, matched = bot._resolve_trending_topic_tag(watch_topic, ["Claude"])
+        chosen_tag, matched = trends.resolve_trending_topic_tag(watch_topic, ["Claude"])
         self.assertEqual(chosen_tag, "Galaxy Watch 7")
         self.assertIn("Claude", matched)
 

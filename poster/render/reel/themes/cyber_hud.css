@@ -1,0 +1,14 @@
+/* Reel HUD theme: cyber_hud */
+
+.pill { border-radius: 4px; background: rgba(6, 12, 16, 0.88); border: 1.5px solid var(--pop); font-family: 'JetBrains Mono', monospace; letter-spacing: 0.14em; }
+.handle-chip { border-radius: 4px; border: 1px solid rgba(var(--pop-rgb), 0.45); color: var(--pop); }
+.card-shell {
+  border-radius: 4px;
+  background: rgba(5, 10, 15, 0.88);
+  border: 1.5px solid rgba(var(--pop-rgb), 0.72);
+  box-shadow: 0 0 36px rgba(var(--pop-rgb), 0.18), inset 0 0 24px rgba(var(--pop-rgb), 0.08);
+}
+.card-micro::before { content: '// '; opacity: 0.85; }
+.hook-h1 { font-family: 'Space Grotesk', sans-serif; font-weight: 800; letter-spacing: -0.02em; }
+.bd-num { border-radius: 4px; }
+.vote-btn { border-radius: 4px; font-family: 'JetBrains Mono', monospace; }

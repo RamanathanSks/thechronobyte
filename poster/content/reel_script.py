@@ -1,23 +1,5 @@
-"""AI 45-Second Deep-Dive Explainer Reel Director (Gemini 2.5 Flash -> Groq -> Engaging Local Storyteller).
-
-Generates a relaxed, well-paced ~45-second (~96-114 spoken words) 6-beat vertical 9:16 Instagram Reel
-with 6 dynamically chosen visual templates so consecutive Reels NEVER look like the same template:
-  - studio_glass     (MKBHD / Cleo frosted glass cards)
-  - bold_flash       (Pubity / Complex marker-highlight headlines)
-  - cyber_hud        (Fireship monospace telemetry & neon brackets)
-  - editorial_mag    (The Verge / Wired serif editorial magazine)
-  - swiss_brutalist  (Sharp 0px color-block brutalist poster)
-  - cinema_spotlight (Minimalist broadcast lower-third floating overlays)
-
-6-beat relaxed story arc (~7-8 seconds per beat):
-  Beat 1 (hook):        Conversational story-specific opener (never dry headline reading)
-  Beat 2 (setup):       What actually happened, calmly explained in plain English
-  Beat 3 (deep_dive):   Backstory + 3 scannable key details (01 / 02 / 03)
-  Beat 4 (numbers):     Standout number/scale + what it actually means
-  Beat 5 (catch):       Why it matters to you + honest catch (or unconfirmed rumor caution)
-  Beat 6 (interactive): High-value A/B comment battle OR 4-row Pause-for-Full-Brief summary
+"""45-second Reel scripting: beats, voiceover lines, template/mood/voice selection.
 """
-
 from __future__ import annotations
 
 import logging
@@ -26,7 +8,17 @@ import re
 import time
 from typing import Any
 
-import ai_director
+from poster.ai.images import build_relatable_image_prompt, sanitize_image_prompt
+from poster.ai.llm import call_gemini_json, call_groq_json
+from poster.config import parse_bool_env
+from poster.content.storyboard import (
+    auto_highlight_headline,
+    collect_clean_facts,
+    contains_banned_cliche,
+)
+from poster.news.topics import story_category_key
+from poster.utils.seeds import story_seed
+from poster.utils.text import HIGHLIGHT_ENTITY_RE, STAT_RE, URL_RE, clean_line
 
 LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +31,7 @@ REEL_TEMPLATES = (
     "cinema_spotlight",
 )
 
+
 AUDIO_MOODS = (
     "cyber_pulse",
     "dark_tension",
@@ -47,12 +40,14 @@ AUDIO_MOODS = (
     "orbital_ambient",
 )
 
+
 VOICE_VIBES = (
     "energetic_male",
     "crisp_female",
     "british_tech",
     "hype_gaming",
 )
+
 
 BEAT_KINDS = (
     "hook",
@@ -63,6 +58,7 @@ BEAT_KINDS = (
     "interactive",
 )
 
+
 _REEL_VOTE_PRESETS = {
     "rumor": ("BUYING IT 🔥", "PURE HYPE 💀", "REAL OR FAKE? COMMENT BELOW"),
     "gaming": ("DAY ONE 🎮", "HARD SKIP 💀", "PLAYING OR PASSING?"),
@@ -72,6 +68,7 @@ _REEL_VOTE_PRESETS = {
     "default": ("BIG WIN 🔥", "EASY SKIP 💀", "DROP YOUR TAKE BELOW"),
 }
 
+
 _DANGLING_WORDS = frozenset({
     "a", "an", "the", "of", "to", "for", "in", "on", "at", "with", "from", "by", "as",
     "and", "or", "but", "is", "was", "are", "were", "be", "that", "its", "their", "this", "which",
@@ -80,7 +77,7 @@ _DANGLING_WORDS = frozenset({
 
 def _pick_reel_template(topic: dict, seed: int) -> str:
     """Choose a fresh, category-appropriate visual template so consecutive Reels never look identical."""
-    cat = ai_director._story_category_key(topic)
+    cat = story_category_key(topic)
     pools = {
         "rumor": ("swiss_brutalist", "bold_flash", "cyber_hud", "editorial_mag"),
         "gaming": ("cinema_spotlight", "bold_flash", "swiss_brutalist", "studio_glass"),
@@ -94,7 +91,7 @@ def _pick_reel_template(topic: dict, seed: int) -> str:
 
 
 def _clean_spoken(text: str, max_words: int = 24) -> str:
-    cleaned = ai_director._clean_line(text).replace("==", "")
+    cleaned = clean_line(text).replace("==", "")
     cleaned = re.sub(r"[#@*_`~]", "", cleaned)
     cleaned = re.sub(
         r"^(?:for the uninitiated|in other words|meanwhile|however|additionally|importantly|to that end|"
@@ -149,7 +146,7 @@ def _clean_spoken(text: str, max_words: int = 24) -> str:
 
 def _conversationalize_fact(fact: str, max_words: int = 20) -> str:
     """Turn a raw news sentence into complete, natural spoken narration (never chopped mid-phrase)."""
-    s = ai_director._clean_line(fact).replace("==", "")
+    s = clean_line(fact).replace("==", "")
     s = re.sub(r"\([^)]{2,36}\)", "", s)
     s = re.sub(r"\s*,\s*(?:Reuters|Bloomberg|The Verge|IGN)\s+says\.?$", ".", s, flags=re.I)
     s = re.sub(r"\s*,\s*according to reports\.?$", ".", s, flags=re.I)
@@ -161,7 +158,7 @@ def _conversationalize_fact(fact: str, max_words: int = 20) -> str:
 
 def _clip_phrase(text: str, max_chars: int) -> str:
     """Shorten on-screen card copy cleanly without dangling prepositions or mid-phrase cuts."""
-    cleaned = ai_director._clean_line(text)
+    cleaned = clean_line(text)
     cleaned = re.sub(
         r"^(?:for the uninitiated|in other words|meanwhile|additionally|to that end|moreover|furthermore|"
         r"on top of that|also|on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)),?\s+",
@@ -192,8 +189,8 @@ def _strip_emoji_for_speech(text: str) -> str:
 
 
 def _extract_hook_subject(topic: dict) -> str:
-    headline = ai_director._clean_line(topic.get("text", ""))
-    m = ai_director._HIGHLIGHT_ENTITY_RE.search(headline)
+    headline = clean_line(topic.get("text", ""))
+    m = HIGHLIGHT_ENTITY_RE.search(headline)
     if m:
         return m.group(0).strip()
     lead = headline.split()[0].strip(",:;.'\"“”") if headline.split() else ""
@@ -205,7 +202,7 @@ def _extract_hook_subject(topic: dict) -> str:
 def _pick_audio_mood(topic: dict) -> str:
     if topic.get("is_rumor"):
         return "dark_tension"
-    cat = ai_director._story_category_key(topic)
+    cat = story_category_key(topic)
     return {
         "gaming": "arcade_drive",
         "space": "orbital_ambient",
@@ -216,7 +213,7 @@ def _pick_audio_mood(topic: dict) -> str:
 
 
 def _pick_voice_vibe(topic: dict, seed: int) -> str:
-    cat = ai_director._story_category_key(topic)
+    cat = story_category_key(topic)
     if cat == "gaming":
         return "hype_gaming" if seed % 2 == 0 else "energetic_male"
     return VOICE_VIBES[seed % len(VOICE_VIBES)]
@@ -224,29 +221,29 @@ def _pick_voice_vibe(topic: dict, seed: int) -> str:
 
 def build_local_reel_script(topic: dict) -> dict[str, Any]:
     """Build a calm, engaging ~45-second (6-beat, ~96-114 word) conversational explainer locally."""
-    seed = ai_director._story_seed(topic)
+    seed = story_seed(topic)
     source = str(topic.get("source") or "Tech").strip()
     is_rumor = bool(topic.get("is_rumor"))
-    cat = ai_director._story_category_key(topic)
-    facts = ai_director._collect_clean_facts(topic, max_facts=14)
-    raw_tag = ai_director._clean_line(topic.get("topic_tag") or source).upper()[:22]
+    cat = story_category_key(topic)
+    facts = collect_clean_facts(topic, max_facts=14)
+    raw_tag = clean_line(topic.get("topic_tag") or source).upper()[:22]
     kicker = f"RUMOR · {raw_tag}"[:24] if (is_rumor and "RUMOR" not in raw_tag) else raw_tag
     template = _pick_reel_template(topic, seed)
 
-    headline_clean = ai_director._clean_line(topic.get("text", ""))
-    banner = ai_director._auto_highlight_headline(_clip_phrase(headline_clean, 70))
+    headline_clean = clean_line(topic.get("text", ""))
+    banner = auto_highlight_headline(_clip_phrase(headline_clean, 70))
 
     # Find best numeric stat fact across the full article.
     stat_val, stat_sentence, stat_idx = "", "", -1
     for i, f in enumerate(facts):
-        m = ai_director._STAT_RE.search(f)
+        m = STAT_RE.search(f)
         if m and len(" ".join(m.group(0).split())) <= 14:
             stat_val = " ".join(m.group(0).split())
             stat_sentence = f
             stat_idx = i
             break
     if not stat_val:
-        m_title = ai_director._STAT_RE.search(headline_clean)
+        m_title = STAT_RE.search(headline_clean)
         if m_title and len(" ".join(m_title.group(0).split())) <= 14:
             stat_val = " ".join(m_title.group(0).split())
             stat_sentence = facts[0] if facts else headline_clean
@@ -336,7 +333,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "spoken": b6_spoken,
             "pause_title": "⏸ PAUSE FOR FULL BRIEF",
             "specs": specs,
-            "image_prompt": ai_director.build_relatable_image_prompt(topic, f"{headline_clean} full specs brief", 5),
+            "image_prompt": build_relatable_image_prompt(topic, f"{headline_clean} full specs brief", 5),
         }
     else:
         sp_a = _strip_emoji_for_speech(opt_a) or "Option A"
@@ -348,7 +345,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "prompt_line": vote_prompt,
             "option_a": opt_a,
             "option_b": opt_b,
-            "image_prompt": ai_director.build_relatable_image_prompt(topic, f"{headline_clean} community debate", 5),
+            "image_prompt": build_relatable_image_prompt(topic, f"{headline_clean} community debate", 5),
         }
 
     beats = [
@@ -357,7 +354,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "kicker": kicker,
             "banner": banner,
             "spoken": b1_spoken,
-            "image_prompt": ai_director.build_relatable_image_prompt(topic, headline_clean, 0),
+            "image_prompt": build_relatable_image_prompt(topic, headline_clean, 0),
         },
         {
             "kind": "setup",
@@ -365,7 +362,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "chip_label": "UNCONFIRMED REPORT" if is_rumor else "THE BREAKDOWN",
             "chip_text": _clip_phrase(f_setup, 90),
             "spoken": b2_spoken,
-            "image_prompt": ai_director.build_relatable_image_prompt(topic, f_setup, 1),
+            "image_prompt": build_relatable_image_prompt(topic, f_setup, 1),
         },
         {
             "kind": "deep_dive",
@@ -373,7 +370,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "title": "HOW IT BREAKS DOWN",
             "bullets": bullets,
             "spoken": b3_spoken,
-            "image_prompt": ai_director.build_relatable_image_prompt(topic, f_d1, 2),
+            "image_prompt": build_relatable_image_prompt(topic, f_d1, 2),
         },
         {
             "kind": "numbers",
@@ -382,7 +379,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "stat_label": raw_tag[:22] if stat_val else "THE BIG TAKEAWAY",
             "sub_fact": _clip_phrase(stat_sentence or f_d2, 90),
             "spoken": b4_spoken,
-            "image_prompt": ai_director.build_relatable_image_prompt(topic, stat_sentence or f_d2, 3),
+            "image_prompt": build_relatable_image_prompt(topic, stat_sentence or f_d2, 3),
         },
         {
             "kind": "catch",
@@ -392,7 +389,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "right_label": "THE CATCH" if not is_rumor else "RUMOR CAUTION",
             "right_text": _clip_phrase(f_catch, 76),
             "spoken": b5_spoken,
-            "image_prompt": ai_director.build_relatable_image_prompt(topic, f_catch, 4),
+            "image_prompt": build_relatable_image_prompt(topic, f_catch, 4),
         },
         {
             "kind": "interactive",
@@ -413,7 +410,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
 
 def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str]:
     is_rumor = bool(topic.get("is_rumor"))
-    facts = ai_director._collect_clean_facts(topic, max_facts=14)
+    facts = collect_clean_facts(topic, max_facts=14)
     facts_block = "\n".join(f"- {f}" for f in facts) or f"- {topic.get('summary') or topic.get('text')}"
 
     system_prompt = (
@@ -491,14 +488,14 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
         item = raw_beats[idx] if isinstance(raw_beats[idx], dict) else {}
         fb = fb_beats[idx]
         spoken = _clean_spoken(item.get("spoken") or fb["spoken"], max_words=24)
-        if not spoken or ai_director._URL_RE.search(spoken) or ai_director._contains_banned_cliche(spoken):
+        if not spoken or URL_RE.search(spoken) or contains_banned_cliche(spoken):
             spoken = fb["spoken"]
         if spoken[-1] not in ".!?":
             spoken += "."
-        img_prompt = ai_director._sanitize_image_prompt(item.get("image_prompt"), topic, spoken, variant_idx=idx)
+        img_prompt = sanitize_image_prompt(item.get("image_prompt"), topic, spoken, variant_idx=idx)
 
-        kicker = ai_director._clean_line(item.get("kicker") or fb.get("kicker") or "TECH").upper()[:24]
-        if ai_director._contains_banned_cliche(kicker):
+        kicker = clean_line(item.get("kicker") or fb.get("kicker") or "TECH").upper()[:24]
+        if contains_banned_cliche(kicker):
             kicker = str(fb.get("kicker") or "TECH")
 
         if kind == "hook":
@@ -508,7 +505,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                 spoken = f"Rumor alert: {spoken}"
             banner = _clip_phrase(item.get("banner") or fb["banner"], 72)
             if "==" not in banner:
-                banner = ai_director._auto_highlight_headline(banner)
+                banner = auto_highlight_headline(banner)
             normalized.append({
                 "kind": "hook",
                 "kicker": kicker,
@@ -520,7 +517,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             normalized.append({
                 "kind": "setup",
                 "kicker": kicker,
-                "chip_label": ai_director._clean_line(item.get("chip_label") or fb["chip_label"]).upper()[:22],
+                "chip_label": clean_line(item.get("chip_label") or fb["chip_label"]).upper()[:22],
                 "chip_text": _clip_phrase(item.get("chip_text") or fb["chip_text"], 96),
                 "spoken": spoken,
                 "image_prompt": img_prompt,
@@ -530,14 +527,14 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             clean_bullets = [
                 _clip_phrase(b, 68)
                 for b in raw_bullets[:3]
-                if isinstance(b, str) and ai_director._clean_line(b) and not ai_director._URL_RE.search(b)
+                if isinstance(b, str) and clean_line(b) and not URL_RE.search(b)
             ]
             if len(clean_bullets) < 2:
                 clean_bullets = list(fb["bullets"])
             normalized.append({
                 "kind": "deep_dive",
                 "kicker": kicker,
-                "title": ai_director._clean_line(item.get("title") or fb["title"]).upper()[:28],
+                "title": clean_line(item.get("title") or fb["title"]).upper()[:28],
                 "bullets": clean_bullets,
                 "spoken": spoken,
                 "image_prompt": img_prompt,
@@ -546,8 +543,8 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             normalized.append({
                 "kind": "numbers",
                 "kicker": kicker,
-                "stat": ai_director._clean_line(item.get("stat") or fb["stat"])[:16],
-                "stat_label": ai_director._clean_line(item.get("stat_label") or fb["stat_label"]).upper()[:26],
+                "stat": clean_line(item.get("stat") or fb["stat"])[:16],
+                "stat_label": clean_line(item.get("stat_label") or fb["stat_label"]).upper()[:26],
                 "sub_fact": _clip_phrase(item.get("sub_fact") or fb["sub_fact"], 94),
                 "spoken": spoken,
                 "image_prompt": img_prompt,
@@ -558,9 +555,9 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             normalized.append({
                 "kind": "catch",
                 "kicker": kicker,
-                "left_label": ai_director._clean_line(item.get("left_label") or fb["left_label"]).upper()[:20],
+                "left_label": clean_line(item.get("left_label") or fb["left_label"]).upper()[:20],
                 "left_text": _clip_phrase(item.get("left_text") or fb["left_text"], 80),
-                "right_label": ai_director._clean_line(item.get("right_label") or fb["right_label"]).upper()[:20],
+                "right_label": clean_line(item.get("right_label") or fb["right_label"]).upper()[:20],
                 "right_text": _clip_phrase(item.get("right_text") or fb["right_text"], 80),
                 "spoken": spoken,
                 "image_prompt": img_prompt,
@@ -570,7 +567,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             if mode == "pause_specs" and isinstance(item.get("specs"), list) and len(item["specs"]) >= 2:
                 clean_specs = [
                     {
-                        "k": ai_director._clean_line(s.get("k") or "").upper()[:18],
+                        "k": clean_line(s.get("k") or "").upper()[:18],
                         "v": _clip_phrase(s.get("v") or "", 60),
                     }
                     for s in item["specs"][:4]
@@ -580,7 +577,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                     normalized.append({
                         "kind": "interactive",
                         "mode": "pause_specs",
-                        "pause_title": ai_director._clean_line(item.get("pause_title") or "⏸ PAUSE FOR FULL BRIEF").upper()[:28],
+                        "pause_title": clean_line(item.get("pause_title") or "⏸ PAUSE FOR FULL BRIEF").upper()[:28],
                         "specs": clean_specs,
                         "spoken": spoken,
                         "image_prompt": img_prompt,
@@ -589,9 +586,9 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             normalized.append({
                 "kind": "interactive",
                 "mode": "vote",
-                "prompt_line": ai_director._clean_line(item.get("prompt_line") or fb.get("prompt_line") or "DROP YOUR VOTE").upper()[:32],
-                "option_a": ai_director._clean_line(item.get("option_a") or fb.get("option_a") or "COP 🔥")[:20],
-                "option_b": ai_director._clean_line(item.get("option_b") or fb.get("option_b") or "SKIP 💀")[:20],
+                "prompt_line": clean_line(item.get("prompt_line") or fb.get("prompt_line") or "DROP YOUR VOTE").upper()[:32],
+                "option_a": clean_line(item.get("option_a") or fb.get("option_a") or "COP 🔥")[:20],
+                "option_b": clean_line(item.get("option_b") or fb.get("option_b") or "SKIP 💀")[:20],
                 "spoken": spoken,
                 "image_prompt": img_prompt,
             })
@@ -599,14 +596,14 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
     ig_caption: str | None = None
     raw_cap = raw.get("ig_caption")
     if isinstance(raw_cap, str):
-        paras = [ai_director._clean_line(p) for p in re.split(r"\n\s*\n", raw_cap.strip()) if ai_director._clean_line(p)]
+        paras = [clean_line(p) for p in re.split(r"\n\s*\n", raw_cap.strip()) if clean_line(p)]
         joined = "\n\n".join(paras)
         if (
             35 <= len(joined) <= 1400
-            and not ai_director._URL_RE.search(joined)
+            and not URL_RE.search(joined)
             and "@" not in joined
             and "#" not in joined
-            and not ai_director._contains_banned_cliche(joined)
+            and not contains_banned_cliche(joined)
         ):
             if is_rumor and not any(w in joined.lower() for w in ("rumor", "rumour", "leak", "unconfirmed")):
                 joined = f"👀 Rumor watch: {joined}"
@@ -645,7 +642,7 @@ def direct_reel(topic: dict, *, allow_ai: bool = True) -> dict[str, Any]:
 
     if gemini_key:
         try:
-            raw_json, provider = ai_director._call_gemini_json(gemini_key, sys_p, usr_p)
+            raw_json, provider = call_gemini_json(gemini_key, sys_p, usr_p)
             raw_json["_provider"] = provider
             script = _validate_reel_script(raw_json, topic, fallback)
             total_words = sum(len(b["spoken"].split()) for b in script["beats"])
@@ -666,7 +663,7 @@ def direct_reel(topic: dict, *, allow_ai: bool = True) -> dict[str, Any]:
 
     if groq_key:
         try:
-            raw_json, provider = ai_director._call_groq_json(groq_key, sys_p, usr_p)
+            raw_json, provider = call_groq_json(groq_key, sys_p, usr_p)
             raw_json["_provider"] = provider
             script = _validate_reel_script(raw_json, topic, fallback)
             total_words = sum(len(b["spoken"].split()) for b in script["beats"])
@@ -684,3 +681,13 @@ def direct_reel(topic: dict, *, allow_ai: bool = True) -> dict[str, Any]:
             LOGGER.warning("[Reel Director] Groq failed (%s); using local 45s Reel storyteller.", type(error).__name__)
 
     return fallback
+
+
+def prepare_reel_direction(topic: dict, *, allow_ai: bool | None = None) -> dict:
+    """Generate and attach a validated 5-beat 15s Reel script on topic['reel_script']."""
+
+    strict_mode = parse_bool_env("STRICT_SOURCE_MODE", "true") == "true"
+    use_ai = (not strict_mode) if allow_ai is None else allow_ai
+    script = direct_reel(topic, allow_ai=use_ai)
+    topic["reel_script"] = script
+    return script

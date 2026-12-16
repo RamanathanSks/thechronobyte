@@ -1,5 +1,8 @@
-"""Offline behavior tests: all network access is mocked or blocked."""
+"""Offline end-to-end behavior tests for CLI, pipeline, copywriting and Meta publishers."""
 
+from __future__ import annotations
+
+import io
 import json
 import os
 import tempfile
@@ -11,19 +14,27 @@ from unittest.mock import patch
 from xml.sax.saxutils import escape
 
 import requests
+from PIL import Image, ImageDraw
 
-import post_daily as bot
+from poster import cli, config, pipeline
+from poster.ai import llm
+from poster.content import instagram as ig_copy
+from poster.content import threads as threads_copy
+from poster.news import assets, catalog, dedup, parsing, selection, topics, trends
+from poster.publish import guards, media_host, meta
+from poster.publish import instagram as ig_pub
+from poster.publish import threads as threads_pub
+from poster.utils import text as text_utils
 
 
-class DailyThreadsPostTests(unittest.TestCase):
+class DailyPipelineTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {}, clear=True))
-        # These tests focus on the existing publishing pipeline. New source
-        # boundary/verification behavior is tested directly in test_news_sources.
-        self.enterContext(patch.object(bot, "NEWS_FEEDS", bot.NEWS_FEEDS[:5]))
-        self.enterContext(patch.object(bot, "SOURCE_FETCH_WORKERS", 1))
-        self.enterContext(patch.object(bot, "fetch_source", side_effect=self.mock_feed_fetch))
-        self.enterContext(patch.object(bot, "verify_article", side_effect=self.mock_verify_article))
+        # Focus on the publishing pipeline; full source boundary checks live in test_news_sources.
+        self.enterContext(patch.object(catalog, "NEWS_FEEDS", catalog.NEWS_FEEDS[:5]))
+        self.enterContext(patch.object(selection, "SOURCE_FETCH_WORKERS", 1))
+        self.enterContext(patch.object(selection, "fetch_source", side_effect=self.mock_feed_fetch))
+        self.enterContext(patch.object(selection, "verify_article", side_effect=self.mock_verify_article))
         self.enterContext(
             patch("requests.sessions.Session.request", side_effect=AssertionError("Unexpected network call"))
         )
@@ -49,16 +60,25 @@ class DailyThreadsPostTests(unittest.TestCase):
         self.now = datetime(2026, 11, 14, 12, tzinfo=timezone.utc)
 
     def mock_feed_fetch(self, url, host, contact):
-        response = bot.requests.get(url)
+        response = requests.get(url)
         response.raise_for_status()
         return response.content, url, "application/rss+xml"
 
     def mock_verify_article(self, topic, contact, now, hours):
+        response = requests.get(topic["source_url"])
+        response.raise_for_status()
+        extractor = parsing.ArticleParagraphExtractor()
+        extractor.feed(response.text)
+        extractor.close()
         return {
-            "paragraphs": bot._fetch_article_paragraphs(topic["source_url"], topic["allowed_host"], contact),
-            "summary": "", "content_blocks": [],
-            "verification": {"checked_at": now.isoformat(), "sha256": "fixture",
-                             "publication_date_basis": "test fixture"},
+            "paragraphs": extractor.paragraphs,
+            "summary": "",
+            "content_blocks": [],
+            "verification": {
+                "checked_at": now.isoformat(),
+                "sha256": "fixture",
+                "publication_date_basis": "test fixture",
+            },
         }
 
     @staticmethod
@@ -123,26 +143,18 @@ class DailyThreadsPostTests(unittest.TestCase):
             self.feed([]),
             self.feed([]),
             self.response(article_html, url="https://blog.google/new-gemini/", headers={"Content-Type": "text/html"}),
-            self.response("<p>The older NVIDIA article has additional information about its new GPU.</p>",
-                          url=self.topic["source_url"], headers={"Content-Type": "text/html"}),
+            self.response(
+                "<p>The older NVIDIA article has additional information about its new GPU.</p>",
+                url=self.topic["source_url"],
+                headers={"Content-Type": "text/html"},
+            ),
         ]
-        with patch.object(bot.requests, "get", side_effect=feeds):
-            topic = bot.get_topic_of_the_day(self.now)
+        with patch.object(requests, "get", side_effect=feeds):
+            topic = selection.get_topic_of_the_day(self.now)
         self.assertEqual(topic["source"], "Google AI")
         self.assertEqual(topic["topic_tag"], "Google Gemini")
         self.assertEqual(len(topic["paragraphs"]), 2)
         self.assertIn("120 countries", topic["paragraphs"][0])
-
-    def test_article_fetch_ignores_off_host_redirects_and_failures(self):
-        redirected = self.response(
-            "<p>Off-domain paragraph that must not be read from external host.</p>",
-            url="https://evil.example/phish",
-            headers={"Content-Type": "text/html"},
-        )
-        with patch.object(bot.requests, "get", return_value=redirected):
-            self.assertEqual(bot._fetch_article_paragraphs("https://blog.google/x", "blog.google", "test"), [])
-        with patch.object(bot.requests, "get", side_effect=requests.Timeout):
-            self.assertEqual(bot._fetch_article_paragraphs("https://blog.google/x", "blog.google", "test"), [])
 
     def test_deduplication_skips_already_posted_story_for_fresh_story(self):
         self.credentials()
@@ -171,8 +183,8 @@ class DailyThreadsPostTests(unittest.TestCase):
             recent_threads,
             article_resp,
         ]
-        with patch.object(bot.requests, "get", side_effect=side_effects):
-            topic = bot.get_topic_of_the_day(self.now)
+        with patch.object(requests, "get", side_effect=side_effects):
+            topic = selection.get_topic_of_the_day(self.now)
         self.assertEqual(topic["text"], "Fresh unposted AI story")
 
     def test_content_encoded_fallback_and_script_stripping(self):
@@ -185,20 +197,20 @@ class DailyThreadsPostTests(unittest.TestCase):
             self.feed([]),
             self.response(""),
         ]
-        with patch.object(bot.requests, "get", side_effect=side_effects):
-            topic = bot.get_topic_of_the_day(self.now)
+        with patch.object(requests, "get", side_effect=side_effects):
+            topic = selection.get_topic_of_the_day(self.now)
         self.assertEqual(topic["summary"], "")  # No RSS-only fallback after verification.
 
     def test_default_date_is_utc(self):
-        with patch.object(bot, "datetime") as clock:
+        with patch.object(selection, "datetime") as clock:
             clock.now.return_value = self.now
-            with patch.object(bot.requests, "get", return_value=self.feed([])):
-                self.assertIsNone(bot.get_topic_of_the_day())
+            with patch.object(requests, "get", return_value=self.feed([])):
+                self.assertIsNone(selection.get_topic_of_the_day())
             clock.now.assert_called_once_with(timezone.utc)
 
     def test_empty_feeds_skip(self):
-        with patch.object(bot.requests, "get", return_value=self.feed([])):
-            self.assertIsNone(bot.get_topic_of_the_day(self.now))
+        with patch.object(requests, "get", return_value=self.feed([])):
+            self.assertIsNone(selection.get_topic_of_the_day(self.now))
 
     def test_stale_future_undated_irrelevant_and_off_domain_stories_are_excluded(self):
         bad_entries = [
@@ -217,17 +229,17 @@ class DailyThreadsPostTests(unittest.TestCase):
         ]
         for entry in bad_entries:
             with self.subTest(entry=entry):
-                with patch.object(bot.requests, "get", return_value=self.feed([entry])):
-                    self.assertIsNone(bot.get_topic_of_the_day(self.now))
+                with patch.object(requests, "get", return_value=self.feed([entry])):
+                    self.assertIsNone(selection.get_topic_of_the_day(self.now))
 
     def test_freshness_window_is_configurable_and_validated(self):
         os.environ["MAX_NEWS_AGE_HOURS"] = "12"
-        with patch.object(bot.requests, "get", return_value=self.feed([{}])):
-            self.assertIsNone(bot.get_topic_of_the_day(self.now))
+        with patch.object(requests, "get", return_value=self.feed([{}])):
+            self.assertIsNone(selection.get_topic_of_the_day(self.now))
         for value in ("bad", "0", "169"):
             os.environ["MAX_NEWS_AGE_HOURS"] = value
             with self.assertRaises(ValueError):
-                bot.get_topic_of_the_day(self.now)
+                selection.get_topic_of_the_day(self.now)
 
     def test_one_failed_feed_does_not_block_other_sources(self):
         feeds = [
@@ -238,15 +250,15 @@ class DailyThreadsPostTests(unittest.TestCase):
             self.feed([]),
             self.response(""),
         ]
-        with patch.object(bot.requests, "get", side_effect=feeds):
-            self.assertEqual(bot.get_topic_of_the_day(self.now)["source"], "NVIDIA")
+        with patch.object(requests, "get", side_effect=feeds):
+            self.assertEqual(selection.get_topic_of_the_day(self.now)["source"], "NVIDIA")
 
     def test_all_failed_or_malformed_feeds_raise(self):
         for response in (self.response({}, 503), self.response({}), self.response("not XML")):
             with self.subTest(status=response.status_code):
-                with patch.object(bot.requests, "get", return_value=response):
+                with patch.object(requests, "get", return_value=response):
                     with self.assertRaisesRegex(ValueError, "All news feeds failed"):
-                        bot.get_topic_of_the_day(self.now)
+                        selection.get_topic_of_the_day(self.now)
 
     def test_rss_title_preserves_source_wording_and_unescapes_entities(self):
         title = "AI &amp; GPUs: A new model"
@@ -258,16 +270,16 @@ class DailyThreadsPostTests(unittest.TestCase):
             self.feed([]),
             self.response(""),
         ]
-        with patch.object(bot.requests, "get", side_effect=side_effects):
-            topic = bot.get_topic_of_the_day(self.now)
+        with patch.object(requests, "get", side_effect=side_effects):
+            topic = selection.get_topic_of_the_day(self.now)
         self.assertEqual(topic["text"], "AI & GPUs: A new model")
 
     def test_generate_thread_creates_rich_two_part_thread_without_raw_urls(self):
-        posts = bot.generate_thread(self.topic)
+        posts = threads_copy.generate_thread(self.topic)
         self.assertEqual(len(posts), 2)
         for post in posts:
             self.assertLessEqual(len(post), 500)
-            self.assertLessEqual(bot._post_weight(post), 500)
+            self.assertLessEqual(text_utils.post_weight(post), 500)
             self.assertNotIn("https://", post)
         self.assertIn("NVIDIA", posts[0])
         self.assertIn("2.4x faster token generation", posts[0])
@@ -277,17 +289,17 @@ class DailyThreadsPostTests(unittest.TestCase):
 
     def test_generate_thread_single_post_includes_question_when_short(self):
         short_topic = {**self.topic, "paragraphs": []}
-        posts = bot.generate_thread(short_topic)
+        posts = threads_copy.generate_thread(short_topic)
         self.assertEqual(len(posts), 1)
         self.assertIn("?", posts[0])
-        self.assertLessEqual(bot._post_weight(posts[0]), 500)
+        self.assertLessEqual(text_utils.post_weight(posts[0]), 500)
 
     def test_long_summaries_and_unicode_fit_within_500_limit(self):
         for summary in ("New machine learning research. " * 100, "界😀" * 300, "x" * 700):
             with self.subTest(summary=summary[:25]):
-                for post in bot.generate_thread({**self.topic, "summary": summary, "paragraphs": []}):
+                for post in threads_copy.generate_thread({**self.topic, "summary": summary, "paragraphs": []}):
                     self.assertLessEqual(len(post), 500)
-                    self.assertLessEqual(bot._post_weight(post), 500)
+                    self.assertLessEqual(text_utils.post_weight(post), 500)
 
     def test_topic_tag_selection_respects_threads_rules(self):
         cases = (
@@ -298,7 +310,7 @@ class DailyThreadsPostTests(unittest.TestCase):
             ({"source": "Microsoft Research", "text": "AI policy update"}, "Artificial Intelligence"),
         )
         for sample, expected in cases:
-            tag = bot._pick_topic_tag(sample)
+            tag = topics.pick_topic_tag(sample)
             self.assertEqual(tag, expected)
             self.assertNotIn(".", tag)
             self.assertNotIn("&", tag)
@@ -319,8 +331,8 @@ class DailyThreadsPostTests(unittest.TestCase):
                 },
             }]
         }
-        with patch.object(bot.requests, "post", return_value=self.response(payload)) as post:
-            posts = bot.generate_thread(self.topic)
+        with patch.object(llm.requests, "post", return_value=self.response(payload)) as post:
+            posts = threads_copy.generate_thread(self.topic)
         self.assertEqual(len(posts), 2)
         self.assertIn("raised the bar", posts[0])
         self.assertIn("Ready to upgrade?", posts[1])
@@ -329,7 +341,7 @@ class DailyThreadsPostTests(unittest.TestCase):
 
     def test_bad_groq_responses_fall_back(self):
         os.environ["STRICT_SOURCE_MODE"] = "false"
-        fallback = bot.generate_thread(self.topic)
+        fallback = threads_copy.generate_thread(self.topic)
         os.environ["GROQ_API_KEY"] = "test-groq-key"
         payloads = [None, {}, {"choices": []}]
         for content, reason in (
@@ -345,12 +357,12 @@ class DailyThreadsPostTests(unittest.TestCase):
             payloads.append({"choices": [{"finish_reason": reason, "message": {"content": content}}]})
         for payload in payloads:
             with self.subTest(payload=payload):
-                with patch.object(bot.requests, "post", return_value=self.response(payload)):
-                    self.assertEqual(bot.generate_thread(self.topic), fallback)
+                with patch.object(llm.requests, "post", return_value=self.response(payload)):
+                    self.assertEqual(threads_copy.generate_thread(self.topic), fallback)
 
     def test_groq_errors_fall_back_without_leaking_key(self):
         os.environ["STRICT_SOURCE_MODE"] = "false"
-        fallback = bot.generate_thread(self.topic)
+        fallback = threads_copy.generate_thread(self.topic)
         os.environ["GROQ_API_KEY"] = "test-groq-key"
         errors = (
             requests.Timeout("test-groq-key"),
@@ -359,28 +371,28 @@ class DailyThreadsPostTests(unittest.TestCase):
         )
         for error in errors:
             with self.subTest(error=type(error).__name__):
-                with patch.object(bot.requests, "post", side_effect=error):
-                    with self.assertLogs(bot.LOGGER, level="WARNING") as logs:
-                        self.assertEqual(bot.generate_thread(self.topic), fallback)
+                with patch.object(llm.requests, "post", side_effect=error):
+                    with self.assertLogs(threads_copy.LOGGER, level="WARNING") as logs:
+                        self.assertEqual(threads_copy.generate_thread(self.topic), fallback)
                 self.assertNotIn("test-groq-key", " ".join(logs.output))
 
     def test_post_requires_credentials_and_valid_user_id_and_reply_control(self):
         with self.assertRaisesRegex(ValueError, "THREADS_USER_ID, THREADS_ACCESS_TOKEN"):
-            bot.post_to_threads("A technology headline.", self.topic["source_url"])
+            threads_pub.post_to_threads("A technology headline.", self.topic["source_url"])
         os.environ.update({"THREADS_USER_ID": "../bad", "THREADS_ACCESS_TOKEN": "tok"})
         with self.assertRaisesRegex(ValueError, "THREADS_USER_ID"):
-            bot.post_to_threads("A technology headline.", self.topic["source_url"])
+            threads_pub.post_to_threads("A technology headline.", self.topic["source_url"])
         self.credentials()
         os.environ["THREADS_REPLY_CONTROL"] = "invalid_mode"
         with self.assertRaisesRegex(ValueError, "THREADS_REPLY_CONTROL"):
-            bot.post_to_threads("A technology headline.", self.topic["source_url"])
+            threads_pub.post_to_threads("A technology headline.", self.topic["source_url"])
 
     def test_post_rejects_empty_and_oversized_posts(self):
         self.credentials()
         for post_text in (" ", "a" * 501, "界" * 170):
             with self.subTest(post_text=post_text[:10]):
                 with self.assertRaises(ValueError):
-                    bot.post_to_threads(post_text, self.topic["source_url"])
+                    threads_pub.post_to_threads(post_text, self.topic["source_url"])
 
     def test_publish_thread_creates_two_part_chain_with_reply_to_id(self):
         self.credentials()
@@ -396,11 +408,11 @@ class DailyThreadsPostTests(unittest.TestCase):
             self.response({"id": "container-2", "status": "FINISHED"}),
         ]
         with (
-            patch.object(bot.requests, "post", side_effect=post_responses) as post,
-            patch.object(bot.requests, "get", side_effect=status_responses),
-            patch.object(bot.time, "sleep") as sleep,
+            patch.object(threads_pub.requests, "post", side_effect=post_responses) as post,
+            patch.object(meta.requests, "get", side_effect=status_responses),
+            patch.object(meta.time, "sleep") as sleep,
         ):
-            ids = bot.publish_thread(["Part 1", "Part 2"], self.topic["source_url"], topic_tag="AI. & Hardware")
+            ids = threads_pub.publish_thread(["Part 1", "Part 2"], self.topic["source_url"], topic_tag="AI. & Hardware")
         self.assertEqual(ids, ["post-1", "post-2"])
         sleep.assert_called_once_with(2.0)
 
@@ -422,55 +434,55 @@ class DailyThreadsPostTests(unittest.TestCase):
             requests.Timeout("reply failed"),
         ]
         with (
-            patch.object(bot.requests, "post", side_effect=post_responses),
-            patch.object(bot.requests, "get", return_value=self.response({"status": "FINISHED"})),
-            self.assertLogs(bot.LOGGER, level="WARNING") as logs,
+            patch.object(threads_pub.requests, "post", side_effect=post_responses),
+            patch.object(meta.requests, "get", return_value=self.response({"status": "FINISHED"})),
+            self.assertLogs(threads_pub.LOGGER, level="WARNING") as logs,
         ):
-            ids = bot.publish_thread(["Part 1", "Part 2"], self.topic["source_url"], topic_tag="OpenAI")
+            ids = threads_pub.publish_thread(["Part 1", "Part 2"], self.topic["source_url"], topic_tag="OpenAI")
         self.assertEqual(ids, ["post-1"])
         self.assertIn("already published", " ".join(logs.output))
 
     def test_container_error_prevents_publish(self):
         self.credentials()
         with (
-            patch.object(bot.requests, "post", return_value=self.response({"id": "container-111"})) as post,
+            patch.object(threads_pub.requests, "post", return_value=self.response({"id": "container-111"})) as post,
             patch.object(
-                bot.requests,
+                meta.requests,
                 "get",
                 return_value=self.response({"id": "container-111", "status": "ERROR", "error_message": "Bad link"}),
             ),
         ):
             with self.assertRaisesRegex(ValueError, "Bad link"):
-                bot.post_to_threads("A fact.", self.topic["source_url"])
+                threads_pub.post_to_threads("A fact.", self.topic["source_url"])
         post.assert_called_once()
 
     def test_publish_timeout_is_not_retried(self):
         self.credentials()
         with (
-            patch.object(bot.requests, "post", side_effect=[self.response({"id": "container-111"}), requests.Timeout]) as post,
-            patch.object(bot.requests, "get", return_value=self.response({"status": "FINISHED"})),
+            patch.object(threads_pub.requests, "post", side_effect=[self.response({"id": "container-111"}), requests.Timeout]) as post,
+            patch.object(meta.requests, "get", return_value=self.response({"status": "FINISHED"})),
         ):
             with self.assertRaises(requests.Timeout):
-                bot.post_to_threads("A fact.", self.topic["source_url"])
+                threads_pub.post_to_threads("A fact.", self.topic["source_url"])
         self.assertEqual(post.call_count, 2)
 
     def test_missing_container_or_post_id_fails(self):
         self.credentials()
-        with patch.object(bot.requests, "post", return_value=self.response({})):
+        with patch.object(threads_pub.requests, "post", return_value=self.response({})):
             with self.assertRaisesRegex(ValueError, "container ID"):
-                bot.post_to_threads("A fact.", self.topic["source_url"])
+                threads_pub.post_to_threads("A fact.", self.topic["source_url"])
         with (
-            patch.object(bot.requests, "post", side_effect=[self.response({"id": "container-111"}), self.response({})]),
-            patch.object(bot.requests, "get", return_value=self.response({"status": "FINISHED"})),
+            patch.object(threads_pub.requests, "post", side_effect=[self.response({"id": "container-111"}), self.response({})]),
+            patch.object(meta.requests, "get", return_value=self.response({"status": "FINISHED"})),
         ):
             with self.assertRaisesRegex(ValueError, "post ID"):
-                bot.post_to_threads("A fact.", self.topic["source_url"])
+                threads_pub.post_to_threads("A fact.", self.topic["source_url"])
 
     def test_refresh_token_and_github_actions_guard(self):
         with patch.object(
-            bot.requests, "get", return_value=self.response({"access_token": "new-tok", "expires_in": 5183944})
+            meta.requests, "get", return_value=self.response({"access_token": "new-tok", "expires_in": 5183944})
         ) as get:
-            payload = bot.refresh_threads_token("old-tok")
+            payload = threads_pub.refresh_threads_token("old-tok")
         self.assertEqual(payload["access_token"], "new-tok")
         self.assertEqual(get.call_args.kwargs["params"], {
             "grant_type": "th_refresh_token",
@@ -479,13 +491,17 @@ class DailyThreadsPostTests(unittest.TestCase):
 
         os.environ["GITHUB_ACTIONS"] = "true"
         os.environ["THREADS_ACCESS_TOKEN"] = "old-tok"
-        self.assertEqual(bot.main(["--refresh-token"]), 1)
+        self.assertEqual(cli.main(["--refresh-token"]), 1)
+
+    def test_cli_unsupported_flag_returns_nonzero(self):
+        with patch("sys.stderr", new=io.StringIO()):
+            self.assertNotEqual(cli.main(["--unknown-flag"]), 0)
 
     def test_main_previews_by_default_without_credentials(self):
-        with patch.object(bot, "get_topic_of_the_day", return_value=self.topic):
-            with patch.object(bot, "publish_thread") as post:
-                with self.assertLogs(bot.LOGGER, level="INFO") as logs:
-                    self.assertEqual(bot.main([]), 0)
+        with patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic):
+            with patch.object(pipeline, "publish_thread") as post:
+                with self.assertLogs(pipeline.LOGGER, level="INFO") as logs:
+                    self.assertEqual(cli.main([]), 0)
         post.assert_not_called()
         combined_logs = " ".join(logs.output)
         self.assertIn("DRY RUN", combined_logs)
@@ -493,22 +509,22 @@ class DailyThreadsPostTests(unittest.TestCase):
 
     def test_main_only_posts_with_explicit_false_and_passes_topic_tag(self):
         os.environ["DRY_RUN"] = "false"
-        with patch.object(bot, "get_topic_of_the_day", return_value=self.topic):
-            with patch.object(bot, "publish_thread", return_value=["999"]) as post:
-                self.assertEqual(bot.main([]), 0)
+        with patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic):
+            with patch.object(pipeline, "publish_thread", return_value=["999"]) as post:
+                self.assertEqual(cli.main([]), 0)
         post.assert_called_once()
         self.assertEqual(post.call_args.kwargs["topic_tag"], "AI Hardware")
 
     def test_main_invalid_mode_fails_before_fetching(self):
         os.environ["DRY_RUN"] = "typo"
-        with patch.object(bot, "get_topic_of_the_day") as get:
-            self.assertEqual(bot.main([]), 1)
+        with patch.object(pipeline, "get_topic_of_the_day") as get:
+            self.assertEqual(cli.main([]), 1)
         get.assert_not_called()
 
     def test_main_skips_empty_feed_without_generation_or_post(self):
-        with patch.object(bot, "get_topic_of_the_day", return_value=None):
-            with patch.object(bot, "generate_thread") as generate, patch.object(bot, "publish_thread") as post:
-                self.assertEqual(bot.main([]), 0)
+        with patch.object(pipeline, "get_topic_of_the_day", return_value=None):
+            with patch.object(pipeline, "generate_thread") as generate, patch.object(pipeline, "publish_thread") as post:
+                self.assertEqual(cli.main([]), 0)
         generate.assert_not_called()
         post.assert_not_called()
 
@@ -517,17 +533,17 @@ class DailyThreadsPostTests(unittest.TestCase):
         os.environ["DRY_RUN"] = "false"
         response = self.response({"error": {"code": 190, "message": "bad token test-threads-token"}}, 401)
         response.url = "https://graph.threads.net/v1.0/1234567890/threads"
-        with patch.object(bot, "get_topic_of_the_day", return_value=self.topic):
-            with patch.object(bot.requests, "post", return_value=response):
-                with self.assertLogs(bot.LOGGER, level="ERROR") as logs:
-                    self.assertEqual(bot.main([]), 1)
+        with patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic):
+            with patch.object(threads_pub.requests, "post", return_value=response):
+                with self.assertLogs(pipeline.LOGGER, level="ERROR") as logs:
+                    self.assertEqual(cli.main([]), 1)
         combined = " ".join(logs.output)
         self.assertNotIn("test-threads-token", combined)
         self.assertIn("401", combined)
         self.assertIn("code=190", combined)
 
     def test_instagram_caption_template_has_hook_cta_hashtags_and_no_raw_urls(self):
-        caption = bot.generate_instagram_caption(self.topic)
+        caption = ig_copy.generate_instagram_caption(self.topic)
         first_line = caption.splitlines()[0]
         self.assertLessEqual(len(first_line), 125)
         self.assertIn("@thechronobyte", caption)
@@ -535,7 +551,7 @@ class DailyThreadsPostTests(unittest.TestCase):
         self.assertIn("#NVIDIA", caption)
         self.assertIn("#TheChronoByte", caption)
         self.assertNotIn("https://", caption)
-        self.assertLessEqual(len(caption), bot.MAX_IG_CAPTION_LENGTH)
+        self.assertLessEqual(len(caption), config.MAX_IG_CAPTION_LENGTH)
 
     def test_instagram_caption_groq_validation_and_fallback(self):
         os.environ["STRICT_SOURCE_MODE"] = "false"
@@ -552,8 +568,8 @@ class DailyThreadsPostTests(unittest.TestCase):
                 },
             }]
         })
-        with patch.object(bot.requests, "post", return_value=valid_groq):
-            caption = bot.generate_instagram_caption(self.topic)
+        with patch.object(llm.requests, "post", return_value=valid_groq):
+            caption = ig_copy.generate_instagram_caption(self.topic)
         self.assertIn("Throughput doubled while cutting rack power", caption)
         self.assertNotIn("**", caption)
         self.assertIn("@thechronobyte", caption)
@@ -566,10 +582,10 @@ class DailyThreadsPostTests(unittest.TestCase):
             }]
         })
         with (
-            patch.object(bot.requests, "post", return_value=bad_groq),
-            self.assertLogs(bot.LOGGER, level="WARNING") as logs,
+            patch.object(llm.requests, "post", return_value=bad_groq),
+            self.assertLogs(ig_copy.LOGGER, level="WARNING") as logs,
         ):
-            fallback = bot.generate_instagram_caption(self.topic)
+            fallback = ig_copy.generate_instagram_caption(self.topic)
         self.assertNotIn("https://", fallback)
         self.assertIn("@thechronobyte", fallback)
         self.assertIn("using the template", " ".join(logs.output))
@@ -578,11 +594,11 @@ class DailyThreadsPostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             card_path = Path(tmpdir) / "card.jpg"
             with (
-                patch.object(bot, "get_topic_of_the_day", return_value=self.topic),
-                patch.object(bot, "publish_thread") as post,
-                self.assertLogs(bot.LOGGER, level="INFO") as logs,
+                patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic),
+                patch.object(pipeline, "publish_thread") as post,
+                self.assertLogs(pipeline.LOGGER, level="INFO") as logs,
             ):
-                rc = bot.main(["--save-card", str(card_path)])
+                rc = cli.main(["--save-card", str(card_path)])
             self.assertEqual(rc, 0)
             post.assert_not_called()
             self.assertTrue(card_path.is_file())
@@ -605,34 +621,34 @@ class DailyThreadsPostTests(unittest.TestCase):
             self.response({"id": "ig-container-1", "status_code": "FINISHED"}),
         ]
         with (
-            patch.object(bot.requests, "post", side_effect=post_resps) as post,
-            patch.object(bot.requests, "get", side_effect=get_resps) as get,
-            patch.object(bot.time, "sleep") as sleep,
+            patch.object(ig_pub.requests, "post", side_effect=post_resps) as post,
+            patch.object(meta.requests, "get", side_effect=get_resps) as get,
+            patch.object(meta.time, "sleep") as sleep,
         ):
-            media_id = bot.post_to_instagram("https://example.com/card.jpg", "Test caption")
+            media_id = ig_pub.post_to_instagram("https://example.com/card.jpg", "Test caption")
         self.assertEqual(media_id, "ig-media-999")
         sleep.assert_called_once_with(3.0)
-        self.assertEqual(post.call_args_list[0].args[0], f"{bot.INSTAGRAM_API_BASE}/17841400001234/media")
+        self.assertEqual(post.call_args_list[0].args[0], f"{meta.INSTAGRAM_API_BASE}/17841400001234/media")
         self.assertEqual(post.call_args_list[0].kwargs["data"]["image_url"], "https://example.com/card.jpg")
         self.assertEqual(get.call_args_list[0].kwargs["params"], {"fields": "status_code,status"})
-        self.assertEqual(post.call_args_list[1].args[0], f"{bot.INSTAGRAM_API_BASE}/17841400001234/media_publish")
+        self.assertEqual(post.call_args_list[1].args[0], f"{meta.INSTAGRAM_API_BASE}/17841400001234/media_publish")
 
     def test_instagram_container_error_raises_without_publish(self):
         os.environ["IG_USER_ID"] = "17841400001234"
         os.environ["IG_ACCESS_TOKEN"] = "test-ig-token"
         with (
-            patch.object(bot.requests, "post", return_value=self.response({"id": "ig-c1"})) as post,
-            patch.object(bot.requests, "get", return_value=self.response({"status_code": "ERROR", "status": "Invalid aspect"})),
+            patch.object(ig_pub.requests, "post", return_value=self.response({"id": "ig-c1"})) as post,
+            patch.object(meta.requests, "get", return_value=self.response({"status_code": "ERROR", "status": "Invalid aspect"})),
         ):
             with self.assertRaisesRegex(ValueError, "Invalid aspect"):
-                bot.post_to_instagram("https://example.com/card.jpg", "Caption")
+                ig_pub.post_to_instagram("https://example.com/card.jpg", "Caption")
         post.assert_called_once()
 
     def test_refresh_instagram_token_and_github_guard(self):
         with patch.object(
-            bot.requests, "get", return_value=self.response({"access_token": "new-ig-tok", "expires_in": 5183944})
+            meta.requests, "get", return_value=self.response({"access_token": "new-ig-tok", "expires_in": 5183944})
         ) as get:
-            payload = bot.refresh_instagram_token("old-ig-tok")
+            payload = ig_pub.refresh_instagram_token("old-ig-tok")
         self.assertEqual(payload["access_token"], "new-ig-tok")
         self.assertEqual(get.call_args.kwargs["params"], {
             "grant_type": "ig_refresh_token",
@@ -640,7 +656,7 @@ class DailyThreadsPostTests(unittest.TestCase):
         })
         os.environ["GITHUB_ACTIONS"] = "true"
         os.environ["IG_ACCESS_TOKEN"] = "old-ig-tok"
-        self.assertEqual(bot.main(["--refresh-ig-token"]), 1)
+        self.assertEqual(cli.main(["--refresh-ig-token"]), 1)
 
     def test_resolve_card_image_url_supports_imgbb_github_and_explicit(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -648,13 +664,13 @@ class DailyThreadsPostTests(unittest.TestCase):
             card.write_bytes(b"fakejpegbytes")
 
             with self.assertRaisesRegex(ValueError, "public HTTPS image host"):
-                bot._resolve_card_image_url(card)
+                media_host.resolve_card_image_url(card)
 
             os.environ["IMGBB_API_KEY"] = "imgbb-secret"
             with patch.object(
-                bot.requests, "post", return_value=self.response({"data": {"url": "https://i.ibb.co/x/card.jpg"}})
+                media_host.requests, "post", return_value=self.response({"data": {"url": "https://i.ibb.co/x/card.jpg"}})
             ):
-                self.assertEqual(bot._resolve_card_image_url(card), "https://i.ibb.co/x/card.jpg")
+                self.assertEqual(media_host.resolve_card_image_url(card), "https://i.ibb.co/x/card.jpg")
             del os.environ["IMGBB_API_KEY"]
 
             os.environ["GITHUB_TOKEN"] = "gh-secret"
@@ -667,30 +683,30 @@ class DailyThreadsPostTests(unittest.TestCase):
                 self.response({"ref": "refs/heads/ig-media"}, 201),
             ]
             with (
-                patch.object(bot.requests, "get", side_effect=get_resps),
-                patch.object(bot.requests, "post", side_effect=post_resps),
-                patch.object(bot.requests, "put", return_value=self.response({"content": {"sha": "f1"}}, 201)),
-                patch.object(bot.time, "sleep"),
+                patch.object(media_host.requests, "get", side_effect=get_resps),
+                patch.object(media_host.requests, "post", side_effect=post_resps),
+                patch.object(media_host.requests, "put", return_value=self.response({"content": {"sha": "f1"}}, 201)),
+                patch.object(media_host.time, "sleep"),
             ):
-                raw_url = bot._resolve_card_image_url(card)
+                raw_url = media_host.resolve_card_image_url(card)
             self.assertEqual(
                 raw_url,
                 "https://raw.githubusercontent.com/RamanathanSks/thechronobyte/ig-media/cards/20261113-abcd1234.jpg",
             )
 
             os.environ["IG_IMAGE_URL"] = "https://cdn.example.com/override.jpg"
-            self.assertEqual(bot._resolve_card_image_url(card), "https://cdn.example.com/override.jpg")
+            self.assertEqual(media_host.resolve_card_image_url(card), "https://cdn.example.com/override.jpg")
 
     def test_main_dry_run_previews_both_and_live_isolates_failures_without_leaks(self):
         os.environ["DRY_RUN"] = "true"
         os.environ["ENABLE_INSTAGRAM"] = "true"
         with (
-            patch.object(bot, "get_topic_of_the_day", return_value=self.topic),
-            patch.object(bot, "publish_thread") as pub_t,
-            patch.object(bot, "publish_instagram_card") as pub_ig,
-            self.assertLogs(bot.LOGGER, level="INFO") as logs,
+            patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic),
+            patch.object(pipeline, "publish_thread") as pub_t,
+            patch.object(pipeline, "publish_instagram_card") as pub_ig,
+            self.assertLogs(pipeline.LOGGER, level="INFO") as logs,
         ):
-            self.assertEqual(bot.main([]), 0)
+            self.assertEqual(cli.main([]), 0)
         pub_t.assert_not_called()
         pub_ig.assert_not_called()
         self.assertIn("no Instagram request made", " ".join(logs.output))
@@ -700,12 +716,12 @@ class DailyThreadsPostTests(unittest.TestCase):
         err_resp = self.response({"error": {"code": 10, "message": "failed for secret-ig-token"}}, 403)
         http_err = requests.HTTPError(response=err_resp)
         with (
-            patch.object(bot, "get_topic_of_the_day", return_value=self.topic),
-            patch.object(bot, "publish_thread", return_value=["t-1"]),
-            patch.object(bot, "publish_instagram_card", side_effect=http_err),
-            self.assertLogs(bot.LOGGER, level="INFO") as logs,
+            patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic),
+            patch.object(pipeline, "publish_thread", return_value=["t-1"]),
+            patch.object(pipeline, "publish_instagram_card", side_effect=http_err),
+            self.assertLogs(pipeline.LOGGER, level="INFO") as logs,
         ):
-            rc = bot.main([])
+            rc = cli.main([])
         self.assertEqual(rc, 1)
         combined = " ".join(logs.output)
         self.assertIn("Posted successfully to Threads", combined)
@@ -729,12 +745,12 @@ class DailyThreadsPostTests(unittest.TestCase):
                 "GITHUB_STEP_SUMMARY": str(summary_file),
             })
             with (
-                patch.object(bot, "get_topic_of_the_day", return_value=self.topic),
-                patch.object(bot, "generate_thread", return_value=["Part 1 hook?"]),
-                patch.object(bot, "generate_instagram_caption", return_value="Hook line\n\n#AI #TheChronoByte"),
+                patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic),
+                patch.object(pipeline, "generate_thread", return_value=["Part 1 hook?"]),
+                patch.object(pipeline, "generate_instagram_caption", return_value="Hook line\n\n#AI #TheChronoByte"),
                 self.assertLogs(level="INFO") as logs,
             ):
-                rc = bot.main([])
+                rc = cli.main([])
             self.assertEqual(rc, 0)
             log_text = " ".join(logs.output)
             self.assertIn("[0/6 Config]", log_text)
@@ -762,11 +778,11 @@ class DailyThreadsPostTests(unittest.TestCase):
             self.response({"id": "ig-m-42", "permalink": "https://www.instagram.com/p/TEST123/"}),
         ]
         with (
-            patch.object(bot.requests, "post", side_effect=post_resps),
-            patch.object(bot.requests, "get", side_effect=get_resps),
+            patch.object(requests, "post", side_effect=post_resps),
+            patch.object(requests, "get", side_effect=get_resps),
             self.assertLogs(level="INFO") as logs,
         ):
-            media_id = bot.publish_instagram_card(self.topic, "Caption body #TheChronoByte")
+            media_id = pipeline.publish_instagram_card(self.topic, "Caption body #TheChronoByte")
         self.assertEqual(media_id, "ig-m-42")
         combined = " ".join(logs.output)
         self.assertIn("https://www.instagram.com/p/TEST123/", combined)
@@ -788,11 +804,12 @@ class DailyThreadsPostTests(unittest.TestCase):
             self.response({"id": "carousel-m-1"}),
         ]
         with (
-            patch.object(bot.requests, "post", side_effect=post_resps) as post,
-            patch.object(bot.requests, "get", return_value=self.response({"status_code": "FINISHED"})),
-            patch.object(bot.time, "sleep"),
+            patch.object(ig_pub.requests, "post", side_effect=post_resps) as post,
+            patch.object(meta.requests, "get", return_value=self.response({"status_code": "FINISHED"})),
+            patch.object(ig_pub.time, "sleep"),
+            patch.object(meta.time, "sleep"),
         ):
-            media_id = bot.post_instagram_carousel(urls, "Multi-card breakdown #TheChronoByte")
+            media_id = ig_pub.post_instagram_carousel(urls, "Multi-card breakdown #TheChronoByte")
         self.assertEqual(media_id, "carousel-m-1")
         self.assertEqual(post.call_count, 5)
         self.assertEqual(post.call_args_list[0].kwargs["data"]["is_carousel_item"], "true")
@@ -815,18 +832,18 @@ class DailyThreadsPostTests(unittest.TestCase):
         }
         with (
             patch.object(
-                bot,
+                media_host,
                 "_upload_to_imgbb",
                 side_effect=lambda p, _: f"https://i.ibb.co/demo/{p.name}",
             ) as upload,
-            patch.object(bot, "post_instagram_carousel", return_value="ig-car-99") as pub,
+            patch.object(pipeline, "post_instagram_carousel", return_value="ig-car-99") as pub,
             patch.object(
-                bot.requests,
+                ig_pub.requests,
                 "get",
                 return_value=self.response({"id": "ig-car-99", "permalink": "https://www.instagram.com/p/CAROUSEL/"}),
             ),
         ):
-            media_id = bot.publish_instagram_card(rich_topic, "Deep dive caption #TheChronoByte")
+            media_id = pipeline.publish_instagram_card(rich_topic, "Deep dive caption #TheChronoByte")
         self.assertEqual(media_id, "ig-car-99")
         self.assertGreaterEqual(upload.call_count, 3)
         uploaded_urls = pub.call_args.args[0]
@@ -834,9 +851,6 @@ class DailyThreadsPostTests(unittest.TestCase):
         self.assertTrue(all(u.startswith("https://i.ibb.co/demo/") for u in uploaded_urls))
 
     def test_prepare_source_images_downloads_filters_and_deduplicates(self):
-        import io
-        from PIL import Image, ImageDraw
-
         def jpeg_bytes(size, color, stripe=False):
             img = Image.new("RGB", size, color)
             if stripe:
@@ -865,8 +879,8 @@ class DailyThreadsPostTests(unittest.TestCase):
             (tiny_bytes, "https://blogs.nvidia.com/tiny.jpg", "image/jpeg"),
             (second_bytes, "https://blogs.nvidia.com/chart.jpg", "image/jpeg"),
         ]
-        with patch.object(bot, "fetch_image_bytes", side_effect=side_effects):
-            imgs = bot._prepare_source_images(topic, max_images=2)
+        with patch.object(assets, "fetch_image_bytes", side_effect=side_effects):
+            imgs = assets.prepare_source_images(topic, max_images=2)
         self.assertEqual(len(imgs), 2)
         self.assertEqual(imgs[0]["image"].size, (1200, 800))
         self.assertEqual(imgs[1]["image"].size, (1000, 1000))
@@ -879,10 +893,10 @@ class DailyThreadsPostTests(unittest.TestCase):
             self.response({"data": [{"id": "live-thread-77", "text": "A confirmed tech update."}]}),
         ]
         with (
-            patch.object(bot.requests, "post", side_effect=[self.response({"id": "c-1"}), requests.ReadTimeout]) as post,
-            patch.object(bot.requests, "get", side_effect=get_resps),
+            patch.object(requests, "post", side_effect=[self.response({"id": "c-1"}), requests.ReadTimeout]) as post,
+            patch.object(requests, "get", side_effect=get_resps),
         ):
-            post_id = bot.post_to_threads("A confirmed tech update.", self.topic["source_url"])
+            post_id = threads_pub.post_to_threads("A confirmed tech update.", self.topic["source_url"])
         self.assertEqual(post_id, "live-thread-77")
         self.assertEqual(post.call_count, 2)  # Never retries threads_publish
 
@@ -906,11 +920,11 @@ class DailyThreadsPostTests(unittest.TestCase):
             }),
         ]
         with (
-            patch.object(bot.requests, "post", side_effect=post_resps) as post,
-            patch.object(bot.requests, "get", side_effect=get_resps),
-            patch.object(bot.time, "sleep"),
+            patch.object(requests, "post", side_effect=post_resps) as post,
+            patch.object(requests, "get", side_effect=get_resps),
+            patch.object(ig_pub.time, "sleep"),
         ):
-            media_id = bot.post_to_instagram("https://cdn.example.com/card.jpg", "PlayStation headline\n\nDetails")
+            media_id = ig_pub.post_to_instagram("https://cdn.example.com/card.jpg", "PlayStation headline\n\nDetails")
         self.assertEqual(media_id, "live-ig-888")
         self.assertEqual(post.call_count, 2)  # Never retries media_publish
 
@@ -922,9 +936,9 @@ class DailyThreadsPostTests(unittest.TestCase):
             status=403,
         )
         with (
-            patch.object(bot.requests, "post", side_effect=[self.response({"id": "ig-c1"}), ghost_err]),
+            patch.object(requests, "post", side_effect=[self.response({"id": "ig-c1"}), ghost_err]),
             patch.object(
-                bot.requests,
+                requests,
                 "get",
                 side_effect=[
                     self.response({"status_code": "FINISHED"}),
@@ -932,10 +946,10 @@ class DailyThreadsPostTests(unittest.TestCase):
                     self.response({"data": []}),
                 ],
             ),
-            patch.object(bot.time, "sleep"),
+            patch.object(ig_pub.time, "sleep"),
         ):
             with self.assertRaisesRegex(ValueError, "2207051"):
-                bot.post_to_instagram("https://cdn.example.com/card.jpg", "Unpublished caption")
+                ig_pub.post_to_instagram("https://cdn.example.com/card.jpg", "Unpublished caption")
 
     def test_rumor_stories_are_explicitly_labeled_and_trends_upgrade_tags_and_hashtags(self):
         rumor_topic = {
@@ -951,19 +965,19 @@ class DailyThreadsPostTests(unittest.TestCase):
             "matched_trends": ["iPhone 18 Pro"],
             "topic_tag": "iPhone 18 Pro",
         }
-        posts = bot.generate_thread(rumor_topic)
+        posts = threads_copy.generate_thread(rumor_topic)
         self.assertIn("RUMOR", posts[0].upper())
         self.assertIn("▸", posts[0])
         self.assertTrue(any("?" in p for p in posts))
 
-        caption = bot.generate_instagram_caption(rumor_topic)
+        caption = ig_copy.generate_instagram_caption(rumor_topic)
         self.assertIn("RUMOR", caption.splitlines()[0].upper())
         self.assertIn("unconfirmed rumor", caption.lower())
         self.assertIn("#iPhone18Pro", caption)
         self.assertIn("#TechRumors", caption)
         self.assertIn("#TheChronoByte", caption)
 
-        tag, matched = bot._resolve_trending_topic_tag(rumor_topic, ["GTA VI", "iPhone 18 Pro"])
+        tag, matched = trends.resolve_trending_topic_tag(rumor_topic, ["GTA VI", "iPhone 18 Pro"])
         self.assertEqual(tag, "iPhone 18 Pro")
         self.assertEqual(matched, ["iPhone 18 Pro"])
 
@@ -982,14 +996,14 @@ class DailyThreadsPostTests(unittest.TestCase):
 
         # 1) Threads allowed when under Meta quota, under safety cap, and past 6h cooldown.
         with patch.object(
-            bot.requests,
+            guards.requests,
             "get",
             side_effect=[
                 self.response({"data": [{"quota_usage": 2, "config": {"quota_total": 250, "quota_duration": 86400}}]}),
                 self.response({"data": [{"id": "t-prev", "timestamp": old_post_iso}]}),
             ],
         ) as get:
-            allowed, reason = bot._check_threads_publish_guard(2, now=now)
+            allowed, reason = guards.check_threads_publish_guard(2, now=now)
         self.assertTrue(allowed)
         self.assertEqual(reason, "OK")
         self.assertIn("/threads_publishing_limit", get.call_args_list[0].args[0])
@@ -997,55 +1011,55 @@ class DailyThreadsPostTests(unittest.TestCase):
 
         # 2) Threads blocked when 2-part post would exceed Meta's dynamic quota_total.
         with patch.object(
-            bot.requests,
+            guards.requests,
             "get",
             return_value=self.response({"data": [{"quota_usage": 249, "config": {"quota_total": 250, "quota_duration": 86400}}]}),
         ):
-            allowed, reason = bot._check_threads_publish_guard(2, now=now)
+            allowed, reason = guards.check_threads_publish_guard(2, now=now)
         self.assertFalse(allowed)
         self.assertIn("Meta 24h publishing limit reached", reason)
 
         # 3) Threads blocked when 2-part post would exceed conservative 24h safety cap.
         with patch.object(
-            bot.requests,
+            guards.requests,
             "get",
             return_value=self.response({"data": [{"quota_usage": 5, "config": {"quota_total": 250, "quota_duration": 86400}}]}),
         ):
-            allowed, reason = bot._check_threads_publish_guard(2, now=now)
+            allowed, reason = guards.check_threads_publish_guard(2, now=now)
         self.assertFalse(allowed)
         self.assertIn("24h safety cap reached", reason)
 
         # 4) Instagram blocked dynamically when Meta reports quota_usage == quota_total (50).
         with patch.object(
-            bot.requests,
+            guards.requests,
             "get",
             return_value=self.response({"data": [{"quota_usage": 50, "config": {"quota_total": 50, "quota_duration": 86400}}]}),
         ) as get:
-            allowed, reason = bot._check_instagram_publish_guard(now=now)
+            allowed, reason = guards.check_instagram_publish_guard(now=now)
         self.assertFalse(allowed)
         self.assertIn("Meta 24h publishing limit reached", reason)
         self.assertIn("/content_publishing_limit", get.call_args.args[0])
 
         # 5) Instagram blocked by 6h cooldown when a delayed morning run posted 2.5h ago.
         with patch.object(
-            bot.requests,
+            guards.requests,
             "get",
             side_effect=[
                 self.response({"data": [{"quota_usage": 1, "config": {"quota_total": 100, "quota_duration": 86400}}]}),
                 self.response({"data": [{"id": "ig-prev", "timestamp": recent_post_iso}]}),
             ],
         ):
-            allowed, reason = bot._check_instagram_publish_guard(now=now)
+            allowed, reason = guards.check_instagram_publish_guard(now=now)
         self.assertFalse(allowed)
         self.assertIn("cooldown active", reason)
 
         # 6) HTTP 429 or Meta rate-limit error code immediately blocks without attempting publish.
         with patch.object(
-            bot.requests,
+            guards.requests,
             "get",
             return_value=self.response({"error": {"code": 4, "message": "Application request limit reached"}}, status=429),
         ) as get:
-            allowed, reason = bot._check_instagram_publish_guard(now=now)
+            allowed, reason = guards.check_instagram_publish_guard(now=now)
         self.assertFalse(allowed)
         self.assertIn("Meta rate limit active", reason)
         get.assert_called_once()
@@ -1062,13 +1076,13 @@ class DailyThreadsPostTests(unittest.TestCase):
                 "GITHUB_STEP_SUMMARY": str(summary_file),
             })
             with (
-                patch.object(bot, "get_topic_of_the_day", return_value=self.topic),
-                patch.object(bot, "_check_threads_publish_guard", return_value=(False, "cooldown active (2.0h ago)")),
-                patch.object(bot, "_check_instagram_publish_guard", return_value=(True, "OK")),
-                patch.object(bot, "publish_thread") as pub_t,
-                patch.object(bot, "publish_instagram_card", return_value="ig-ok-1") as pub_ig,
+                patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic),
+                patch.object(pipeline, "check_threads_publish_guard", return_value=(False, "cooldown active (2.0h ago)")),
+                patch.object(pipeline, "check_instagram_publish_guard", return_value=(True, "OK")),
+                patch.object(pipeline, "publish_thread") as pub_t,
+                patch.object(pipeline, "publish_instagram_card", return_value="ig-ok-1") as pub_ig,
             ):
-                rc = bot.main([])
+                rc = cli.main([])
             self.assertEqual(rc, 0)
             pub_t.assert_not_called()
             pub_ig.assert_called_once()
@@ -1077,13 +1091,13 @@ class DailyThreadsPostTests(unittest.TestCase):
             self.assertIn("Published (media ID `ig-ok-1`)", summary)
 
             with (
-                patch.object(bot, "get_topic_of_the_day", return_value=self.topic),
-                patch.object(bot, "_check_threads_publish_guard", return_value=(False, "Meta 24h publishing limit reached")),
-                patch.object(bot, "_check_instagram_publish_guard", return_value=(False, "24h safety cap reached")),
-                patch.object(bot, "publish_thread") as pub_t,
-                patch.object(bot, "publish_instagram_card") as pub_ig,
+                patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic),
+                patch.object(pipeline, "check_threads_publish_guard", return_value=(False, "Meta 24h publishing limit reached")),
+                patch.object(pipeline, "check_instagram_publish_guard", return_value=(False, "24h safety cap reached")),
+                patch.object(pipeline, "publish_thread") as pub_t,
+                patch.object(pipeline, "publish_instagram_card") as pub_ig,
             ):
-                rc = bot.main([])
+                rc = cli.main([])
             self.assertEqual(rc, 0)
             pub_t.assert_not_called()
             pub_ig.assert_not_called()
@@ -1095,23 +1109,23 @@ class DailyThreadsPostTests(unittest.TestCase):
         ]
         # Same story covered by 9to5Mac under different wording -> caught as duplicate.
         self.assertTrue(
-            bot._is_duplicate_story("Report: iPhone 18 Pro could feature variable aperture camera lens", recent)
+            dedup.is_duplicate_story("Report: iPhone 18 Pro could feature variable aperture camera lens", recent)
         )
         # Distinct story about the same product -> allowed.
         self.assertFalse(
-            bot._is_duplicate_story("iPhone 18 Pro tipped to pack silicon carbon 5500mAh battery", recent)
+            dedup.is_duplicate_story("iPhone 18 Pro tipped to pack silicon carbon 5500mAh battery", recent)
         )
         # Identifies last posted publisher even when recent[0] is Part 2 reply.
-        last_src = bot._extract_last_posted_source(recent, {"MacRumors", "9to5Mac", "IGN", "NVIDIA"})
+        last_src = dedup.extract_last_posted_source(recent, {"MacRumors", "9to5Mac", "IGN", "NVIDIA"})
         self.assertEqual(last_src, "macrumors")
 
         t0 = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
         mac_story = {"source": "MacRumors", "published": t0}
         ign_fresh = {"source": "IGN", "published": t0 - timedelta(hours=3)}
         ign_stale = {"source": "IGN", "published": t0 - timedelta(hours=18)}
-        self.assertTrue(bot._is_better_verified_story(ign_fresh, mac_story, last_src))
-        self.assertFalse(bot._is_better_verified_story(mac_story, ign_fresh, last_src))
-        self.assertFalse(bot._is_better_verified_story(ign_stale, mac_story, last_src))
+        self.assertTrue(dedup.is_better_verified_story(ign_fresh, mac_story, last_src))
+        self.assertFalse(dedup.is_better_verified_story(mac_story, ign_fresh, last_src))
+        self.assertFalse(dedup.is_better_verified_story(ign_stale, mac_story, last_src))
 
     def test_prune_old_github_media_deletes_expired_cards_only(self):
         now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
@@ -1121,18 +1135,18 @@ class DailyThreadsPostTests(unittest.TestCase):
             {"name": ".keep", "path": "cards/.keep", "sha": "sha-keep"},
         ]
         with (
-            patch.object(bot.requests, "get", return_value=self.response(listing)),
-            patch.object(bot.requests, "delete", return_value=self.response({}, status=200)) as delete,
+            patch.object(media_host.requests, "get", return_value=self.response(listing)),
+            patch.object(media_host.requests, "delete", return_value=self.response({}, status=200)) as delete,
         ):
-            deleted = bot._prune_old_github_media("RamanathanSks/thechronobyte", "gh-tok", keep_days=14, now=now)
+            deleted = media_host.prune_old_github_media("RamanathanSks/thechronobyte", "gh-tok", keep_days=14, now=now)
         self.assertEqual(deleted, 1)
         delete.assert_called_once()
         self.assertTrue(delete.call_args.args[0].endswith("/contents/cards/20261115-aaaa1111-01.jpg"))
         self.assertEqual(delete.call_args.kwargs["json"]["sha"], "sha-old")
-        self.assertEqual(delete.call_args.kwargs["json"]["branch"], bot.IG_MEDIA_BRANCH)
+        self.assertEqual(delete.call_args.kwargs["json"]["branch"], media_host.IG_MEDIA_BRANCH)
 
     def test_extract_story_entities_skips_headline_verbs_and_keeps_brands(self):
-        entities = bot._extract_story_entities({
+        entities = trends.extract_story_entities({
             "text": "Production Delay Leaves Apple With Little Time for iPhone 18",
         })
         self.assertIn("iPhone 18", entities)

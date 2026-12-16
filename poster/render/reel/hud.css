@@ -1,0 +1,284 @@
+/* Shared transparent 1080x1920 Reel HUD layout & safe-zone styles. */
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: var(--reel-w);
+  height: var(--reel-h);
+  overflow: hidden;
+  background: transparent !important;
+  color: #ffffff;
+  font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.hud {
+  position: relative;
+  width: var(--reel-w);
+  height: var(--reel-h);
+  background: transparent;
+}
+.scrim-top {
+  position: absolute; top: 0; left: 0; right: 0; height: 340px;
+  background: linear-gradient(180deg, rgba(6,8,14,0.86) 0%, rgba(6,8,14,0.34) 60%, rgba(6,8,14,0) 100%);
+  pointer-events: none;
+}
+.scrim-bottom {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 520px;
+  background: linear-gradient(0deg, rgba(6,8,14,0.92) 0%, rgba(6,8,14,0.56) 55%, rgba(6,8,14,0) 100%);
+  pointer-events: none;
+}
+
+/* Top Safe Header (strictly inside IG Reels top safe zone y >= 225) */
+.safe-top {
+  position: absolute;
+  top: 225px;
+  left: 56px;
+  right: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 10;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 22px;
+  border-radius: 999px;
+  background: rgba(12, 14, 22, 0.78);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: #ffffff;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+.pill .dot {
+  width: 11px; height: 11px; border-radius: 50%;
+  background: var(--pop);
+  box-shadow: 0 0 14px var(--pop);
+}
+.pill.rumor {
+  background: var(--pop);
+  color: var(--on-pop);
+  border-color: transparent;
+}
+.pill.rumor .dot {
+  background: var(--on-pop);
+  box-shadow: none;
+}
+.handle-chip {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 19px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+/* MIDDLE HERO STAGE:
+   - When beat has a framed upper-middle photo (mode-below-media), context sits directly beneath photo (y: 880..1310).
+   - When beat has full-bleed / editorial backdrop (mode-center), context sits dead-center in the middle (y: 350..1310). */
+.stage-center {
+  position: absolute;
+  top: 350px;
+  bottom: 580px;
+  left: 56px;
+  right: 120px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  z-index: 10;
+}
+.stage-below-media {
+  position: absolute;
+  top: 885px;
+  height: 430px;
+  left: 56px;
+  right: 120px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  z-index: 10;
+}
+
+.card-shell {
+  padding: 28px 32px;
+}
+.card-micro {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--pop);
+  margin-bottom: 12px;
+}
+.hl {
+  color: var(--pop);
+  text-shadow: 0 0 28px rgba(var(--pop-rgb), 0.42);
+}
+
+/* Hook Headline */
+.hook-bar {
+  width: 80px; height: 7px; border-radius: 4px;
+  background: var(--pop);
+  margin-bottom: 16px;
+  box-shadow: 0 0 22px rgba(var(--pop-rgb), 0.75);
+}
+.hook-h1 {
+  line-height: 1.06;
+  color: #ffffff;
+  text-shadow: 0 10px 30px rgba(0, 0, 0, 0.85);
+}
+
+/* Setup Card */
+.setup-h2 {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -0.018em;
+  color: #ffffff;
+}
+
+/* Deep-Dive 01/02/03 Card */
+.bd-title {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--pop);
+  margin-bottom: 12px;
+}
+.bd-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+.bd-num {
+  flex: 0 0 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--pop);
+  color: var(--on-pop);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 17px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bd-txt {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.24;
+  color: #ffffff;
+}
+
+/* Numbers / Stat Spotlight */
+.stat-num {
+  font-family: 'Anton', 'Space Grotesk', sans-serif;
+  line-height: 0.98;
+  color: var(--pop);
+  text-shadow: 0 10px 36px rgba(var(--pop-rgb), 0.42);
+  margin: 4px 0 10px 0;
+}
+.stat-lbl {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffffff;
+  margin-bottom: 10px;
+}
+.stat-sub {
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.32;
+  color: rgba(238, 240, 246, 0.92);
+}
+
+/* Reality Check (Upside vs Catch) */
+.catch-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.catch-row {
+  padding: 20px 26px;
+}
+.catch-p {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 27px;
+  font-weight: 700;
+  line-height: 1.24;
+  color: #ffffff;
+}
+
+/* Interactive Closer (Vote OR Pause Brief) */
+.vote-title {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  color: var(--pop);
+  margin-bottom: 24px;
+  text-align: center;
+}
+.vote-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+.vote-btn {
+  padding: 28px 16px;
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 32px;
+  font-weight: 700;
+  text-align: center;
+}
+.vote-btn.a {
+  background: var(--pop);
+  color: var(--on-pop);
+}
+.vote-btn.b {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+}
+.pause-head {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--pop);
+  letter-spacing: 0.08em;
+  margin-bottom: 18px;
+}
+.spec-row {
+  padding: 13px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+.spec-k {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--pop);
+  letter-spacing: 0.12em;
+  margin-bottom: 5px;
+}
+.spec-v {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.26;
+  color: #ffffff;
+}

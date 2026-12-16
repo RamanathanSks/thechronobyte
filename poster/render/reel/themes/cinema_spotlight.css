@@ -1,0 +1,14 @@
+/* Reel HUD theme: cinema_spotlight */
+
+.scrim-top { height: 240px !important; background: linear-gradient(180deg, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.45) 65%, rgba(0,0,0,0) 100%) !important; }
+.scrim-bottom { height: 520px !important; background: linear-gradient(0deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.68) 58%, rgba(0,0,0,0) 100%) !important; }
+.pill { border-radius: 999px; background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.25); }
+.card-shell {
+  border-radius: 20px;
+  background: rgba(8, 10, 14, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom: 4px solid var(--pop);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+}
+.hook-h1 { font-family: 'Space Grotesk', sans-serif; font-weight: 800; letter-spacing: -0.025em; }
+.vote-btn { border-radius: 16px; }

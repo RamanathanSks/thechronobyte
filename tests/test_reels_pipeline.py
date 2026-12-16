@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
 import wave
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from PIL import Image
 
-import ai_director
-import post_daily as bot
-import reel_audio
-import reel_director
-import reel_renderer
+from poster import cli, config, pipeline
+from poster.content import instagram as ig_copy
+from poster.content import reel_script, storyboard
+from poster.publish import instagram as ig_pub
+from poster.publish import media_host, meta
+from poster.render.reel import audio as reel_audio
+from poster.render.reel import hud as reel_hud
+from poster.render.reel import renderer as reel_renderer
+from poster.utils import text as text_utils
 
 
 def _make_sample_topic(*, is_rumor: bool = False) -> dict:
@@ -94,13 +98,13 @@ class ReelsPipelineTests(unittest.TestCase):
 
     def test_reel_director_45s_local_script_dynamic_templates_and_rumor_guard(self):
         topic = _make_sample_topic(is_rumor=False)
-        script = reel_director.build_local_reel_script(topic)
+        script = reel_script.build_local_reel_script(topic)
         self.assertEqual(script["provider"], "local")
-        self.assertIn(script["template"], reel_director.REEL_TEMPLATES)
-        self.assertIn(script["audio_mood"], reel_director.AUDIO_MOODS)
-        self.assertIn(script["voice_vibe"], reel_director.VOICE_VIBES)
+        self.assertIn(script["template"], reel_script.REEL_TEMPLATES)
+        self.assertIn(script["audio_mood"], reel_script.AUDIO_MOODS)
+        self.assertIn(script["voice_vibe"], reel_script.VOICE_VIBES)
         self.assertEqual(len(script["beats"]), 6)
-        self.assertEqual(tuple(b["kind"] for b in script["beats"]), reel_director.BEAT_KINDS)
+        self.assertEqual(tuple(b["kind"] for b in script["beats"]), reel_script.BEAT_KINDS)
 
         # Calm ~45s depth (~90-125 words) with story-specific hook.
         total_words = sum(len(b["spoken"].split()) for b in script["beats"])
@@ -109,7 +113,7 @@ class ReelsPipelineTests(unittest.TestCase):
         self.assertIn("google", script["beats"][0]["spoken"].lower())
 
         # Highlight markup preserves word spaces cleanly ("==Gemini== Notebook", never "==Gemini ==Notebook").
-        hl = ai_director._auto_highlight_headline("Gemini Notebook rolling out audio")
+        hl = storyboard.auto_highlight_headline("Gemini Notebook rolling out audio")
         self.assertIn("==Gemini== Notebook", hl)
 
         # Synthetic price metadata & self-link boilerplate must never leak into beats.
@@ -126,14 +130,14 @@ class ReelsPipelineTests(unittest.TestCase):
 
         # Rumor stories explicitly surface RUMOR in Beat 1 kicker, Beat 1 speech, & dark_tension mood.
         rumor_topic = _make_sample_topic(is_rumor=True)
-        rumor_script = reel_director.build_local_reel_script(rumor_topic)
+        rumor_script = reel_script.build_local_reel_script(rumor_topic)
         self.assertEqual(rumor_script["audio_mood"], "dark_tension")
         self.assertIn("RUMOR", rumor_script["beats"][0]["kicker"].upper())
         self.assertIn("leak", rumor_script["beats"][0]["spoken"].lower())
 
         # Hardware & scale stats like 8 kHz / 250 million match cleanly.
-        self.assertIsNotNone(ai_director._STAT_RE.search("Features an 8 kHz polling rate and 600 MHz MCU"))
-        self.assertIsNotNone(ai_director._STAT_RE.search("Users made over 250 million audio generations"))
+        self.assertIsNotNone(text_utils.STAT_RE.search("Features an 8 kHz polling rate and 600 MHz MCU"))
+        self.assertIsNotNone(text_utils.STAT_RE.search("Users made over 250 million audio generations"))
 
     def test_reel_director_gemini_6beat_template_validation_and_sanitization(self):
         topic = _make_sample_topic(is_rumor=True)
@@ -152,8 +156,8 @@ class ReelsPipelineTests(unittest.TestCase):
             ],
             "ig_caption": "Google agreed to a $1B FTC settlement allowing schools to turn off AI in Search.\n\nShould every search engine offer a one-click AI off switch?",
         }
-        with patch.object(ai_director, "_call_gemini_json", return_value=(fake_ai_json, "gemini:test")):
-            script = reel_director.direct_reel(topic, allow_ai=True)
+        with patch.object(reel_script, "call_gemini_json", return_value=(fake_ai_json, "gemini:test")):
+            script = reel_script.direct_reel(topic, allow_ai=True)
 
         self.assertEqual(script["provider"], "gemini:test")
         self.assertEqual(script["template"], "cyber_hud")
@@ -169,7 +173,7 @@ class ReelsPipelineTests(unittest.TestCase):
         ffmpeg_bin = reel_audio.find_ffmpeg_binary()
         self.assertIsNotNone(ffmpeg_bin, "FFmpeg (or imageio-ffmpeg) must be available")
         topic = _make_sample_topic()
-        script = reel_director.build_local_reel_script(topic)
+        script = reel_script.build_local_reel_script(topic)
 
         with tempfile.TemporaryDirectory() as tmp:
             work_dir = Path(tmp)
@@ -188,7 +192,7 @@ class ReelsPipelineTests(unittest.TestCase):
             for s, e in audio_info["beat_windows"]:
                 self.assertLess(s, e)
 
-            for mood in reel_director.AUDIO_MOODS:
+            for mood in reel_script.AUDIO_MOODS:
                 bgm_p = reel_audio.synthesize_bgm_wav(work_dir / f"bgm_{mood}.wav", 1.5, mood=mood, seed=7)
                 self.assertTrue(bgm_p.is_file())
                 self.assertGreater(bgm_p.stat().st_size, 100_000)
@@ -213,7 +217,7 @@ class ReelsPipelineTests(unittest.TestCase):
     def test_reel_hud_html_covers_all_6_dynamic_templates_middle_stage_and_xss_escaping(self):
         topic = _make_sample_topic()
         topic["text"] = "<script>alert(1)</script> Breakthrough chip launch"
-        base_script = reel_director.build_local_reel_script(topic)
+        base_script = reel_script.build_local_reel_script(topic)
         base_script["beats"][5] = {
             "kind": "interactive",
             "mode": "pause_specs",
@@ -226,15 +230,15 @@ class ReelsPipelineTests(unittest.TestCase):
             "spoken": "Pause right now to read the full specs.",
             "image_prompt": "Studio desk",
         }
-        palette = {"deep": (12, 14, 24), "accent": (245, 80, 120), "wash": (40, 120, 230)}
+        pal = {"deep": (12, 14, 24), "accent": (245, 80, 120), "wash": (40, 120, 230)}
 
         # Verify ALL 6 templates render valid, escaped, middle-stage HTML documents!
-        for tpl in reel_director.REEL_TEMPLATES:
+        for tpl in reel_script.REEL_TEMPLATES:
             script = {**base_script, "template": tpl}
-            docs = reel_renderer.build_reel_hud_html_docs(
+            docs = reel_hud.build_reel_hud_html_docs(
                 topic,
                 script,
-                palette,
+                pal,
                 handle="@<xss>",
                 framed_flags=[True, True, False, False, False, False],
                 allow_remote_fonts=False,
@@ -255,7 +259,7 @@ class ReelsPipelineTests(unittest.TestCase):
 
     def test_reel_renderer_6beat_offline_produces_meta_compliant_mp4(self):
         topic = _make_sample_topic()
-        script = reel_director.build_local_reel_script(topic)
+        script = reel_script.build_local_reel_script(topic)
         script["template"] = "swiss_brutalist"
         for idx, b in enumerate(script["beats"]):
             b["spoken"] = f"Scene {idx + 1} quick test update."
@@ -267,7 +271,7 @@ class ReelsPipelineTests(unittest.TestCase):
             out_mp4 = Path(tmp) / "test_reel.mp4"
             out_cov = Path(tmp) / "test_reel.cover.jpg"
             os.environ["CARD_RENDERER"] = "pillow"
-            meta = reel_renderer.render_news_reel(
+            reel_meta = reel_renderer.render_news_reel(
                 topic,
                 out_mp4,
                 cover_output_jpg=out_cov,
@@ -279,9 +283,9 @@ class ReelsPipelineTests(unittest.TestCase):
             )
             self.assertTrue(out_mp4.is_file())
             self.assertTrue(out_cov.is_file())
-            self.assertEqual(meta["template"], "swiss_brutalist")
-            self.assertEqual(len(meta["beat_windows"]), 6)
-            self.assertGreater(meta["size_bytes"], 30_000)
+            self.assertEqual(reel_meta["template"], "swiss_brutalist")
+            self.assertEqual(len(reel_meta["beat_windows"]), 6)
+            self.assertGreater(reel_meta["size_bytes"], 30_000)
 
             raw = out_mp4.read_bytes()
             moov = raw.find(b"moov")
@@ -303,26 +307,26 @@ class ReelsPipelineTests(unittest.TestCase):
             self.assertIn("48000 hz", probe.lower())
             self.assertIn("stereo", probe.lower())
 
-    def test_post_daily_ig_format_alternation_and_reel_caption(self):
+    def test_ig_format_alternation_and_reel_caption(self):
         os.environ.pop("IG_POST_FORMAT", None)
-        self.assertEqual(bot._resolve_ig_post_format(), "carousel")
+        self.assertEqual(config.resolve_ig_post_format(), "carousel")
 
         os.environ["IG_POST_FORMAT"] = "reel"
-        self.assertEqual(bot._resolve_ig_post_format(), "reel")
+        self.assertEqual(config.resolve_ig_post_format(), "reel")
 
         os.environ["IG_POST_FORMAT"] = "alternate"
         morning = datetime(2026, 12, 16, 3, 17, tzinfo=timezone.utc)
         evening = datetime(2026, 12, 16, 15, 17, tzinfo=timezone.utc)
-        self.assertEqual(bot._resolve_ig_post_format(now=morning), "carousel")
-        self.assertEqual(bot._resolve_ig_post_format(now=evening), "reel")
+        self.assertEqual(config.resolve_ig_post_format(now=morning), "carousel")
+        self.assertEqual(config.resolve_ig_post_format(now=evening), "reel")
 
         os.environ["IG_POST_FORMAT"] = "stories"
         with self.assertRaises(ValueError):
-            bot._resolve_ig_post_format()
+            config.resolve_ig_post_format()
 
         os.environ["STRICT_SOURCE_MODE"] = "true"
         topic = _make_sample_topic()
-        cap = bot.generate_instagram_reel_caption(topic)
+        cap = ig_copy.generate_instagram_reel_caption(topic)
         self.assertNotIn("swipe ↓", cap.lower())
         self.assertIn("#TheChronoByte", cap)
 
@@ -332,7 +336,7 @@ class ReelsPipelineTests(unittest.TestCase):
 
         with (
             patch.object(
-                bot.requests,
+                ig_pub.requests,
                 "post",
                 side_effect=[
                     self._mock_response({"id": "reel-container-1"}),
@@ -340,16 +344,16 @@ class ReelsPipelineTests(unittest.TestCase):
                 ],
             ) as post_mock,
             patch.object(
-                bot.requests,
+                meta.requests,
                 "get",
                 side_effect=[
                     self._mock_response({"status_code": "IN_PROGRESS"}),
                     self._mock_response({"status_code": "FINISHED"}),
                 ],
             ) as get_mock,
-            patch.object(bot.time, "sleep") as sleep_mock,
+            patch.object(meta.time, "sleep") as sleep_mock,
         ):
-            media_id = bot.post_instagram_reel(
+            media_id = ig_pub.post_instagram_reel(
                 "https://raw.githubusercontent.com/owner/repo/ig-media/cards/20261216-demo-reel.mp4",
                 "Breaking tech update! #TechNews #TheChronoByte",
                 cover_url="https://raw.githubusercontent.com/owner/repo/ig-media/cards/20261216-demo-reel-cover.jpg",
@@ -379,10 +383,10 @@ class ReelsPipelineTests(unittest.TestCase):
             {"name": ".keep", "path": "cards/.keep", "sha": "sha-keep"},
         ]
         with (
-            patch.object(bot.requests, "get", return_value=self._mock_response(listing)),
-            patch.object(bot.requests, "delete", return_value=self._mock_response({}, status=200)) as del_mock,
+            patch.object(media_host.requests, "get", return_value=self._mock_response(listing)),
+            patch.object(media_host.requests, "delete", return_value=self._mock_response({}, status=200)) as del_mock,
         ):
-            deleted = bot._prune_old_github_media("RamanathanSks/thechronobyte", "gh-tok", keep_days=14, now=now)
+            deleted = media_host.prune_old_github_media("RamanathanSks/thechronobyte", "gh-tok", keep_days=14, now=now)
         self.assertEqual(deleted, 2)
         deleted_urls = [c.args[0] for c in del_mock.call_args_list]
         self.assertTrue(any(u.endswith("20261120-aaaa1111-reel.mp4") for u in deleted_urls))
@@ -405,12 +409,12 @@ class ReelsPipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target_mp4 = Path(tmp) / "preview_reel.mp4"
             with (
-                patch.object(bot, "get_topic_of_the_day", return_value=topic),
-                patch.object(bot, "_prepare_source_theme"),
-                patch.object(bot, "_prepare_source_images", return_value=[]),
-                patch.object(reel_renderer, "render_news_reel", return_value=fake_meta) as render_mock,
+                patch.object(pipeline, "get_topic_of_the_day", return_value=topic),
+                patch.object(pipeline, "prepare_source_theme"),
+                patch.object(pipeline, "prepare_source_images", return_value=[]),
+                patch.object(pipeline, "render_news_reel", return_value=fake_meta) as render_mock,
             ):
-                rc = bot.main(["--save-reel", str(target_mp4)])
+                rc = cli.main(["--save-reel", str(target_mp4)])
             self.assertEqual(rc, 0)
             render_mock.assert_called_once()
             self.assertTrue(target_mp4.with_suffix(".caption.txt").is_file())
@@ -424,13 +428,13 @@ class ReelsPipelineTests(unittest.TestCase):
                 "GITHUB_STEP_SUMMARY": str(summary_file),
             })
             with (
-                patch.object(bot, "get_topic_of_the_day", return_value=topic),
-                patch.object(bot, "_prepare_source_theme"),
-                patch.object(bot, "_prepare_source_images", return_value=[]),
-                patch.object(bot, "publish_instagram_reel", return_value="ig-reel-999") as pub_reel,
-                patch.object(bot, "publish_instagram_card") as pub_card,
+                patch.object(pipeline, "get_topic_of_the_day", return_value=topic),
+                patch.object(pipeline, "prepare_source_theme"),
+                patch.object(pipeline, "prepare_source_images", return_value=[]),
+                patch.object(pipeline, "publish_instagram_reel", return_value="ig-reel-999") as pub_reel,
+                patch.object(pipeline, "publish_instagram_card") as pub_card,
             ):
-                rc = bot.main([])
+                rc = cli.main([])
             self.assertEqual(rc, 0)
             pub_reel.assert_called_once()
             pub_card.assert_not_called()

@@ -1,0 +1,75 @@
+# Architecture Guide
+
+Chrono Byte is structured as a modular Python package (`poster/`) separated by domain boundary, so you can modify any stage (feeds, AI prompts, CSS styles, video encoding, or Meta API clients) without wading through unrelated code.
+
+## Pipeline Data Flow
+
+```text
+python -m poster (or post_daily.py)
+   │
+   ▼
+poster/cli.py              Parse CLI flags, configure logging, catch/redact errors
+   │
+   ▼
+poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
+   ├── 1. poster/news/     Scan 46 feeds/newsrooms concurrently -> verify original HTML -> score trends -> dedup
+   ├── 2. poster/news/assets.py   Download verified photos + scrape live publisher CSS palette
+   ├── 3. poster/content/  Draft Threads copy, IG caption, carousel storyboard or 45s Reel script
+   │       └── poster/ai/  Optional Gemini / Groq JSON direction + unique AI slide visuals
+   ├── 4. poster/render/   Render 1080×1350 carousel JPEGs (HTML/Chrome or Pillow) OR 1080×1920 45s Reel MP4
+   └── 5. poster/publish/  Enforce Meta quota/cooldown guards -> upload media -> publish to Threads & Instagram
+```
+
+## Package Map
+
+| Layer | Directory / File | Responsibility |
+| --- | --- | --- |
+| **Entry & Orchestration** | `poster/cli.py`, `poster/__main__.py`, `post_daily.py` | CLI flags (`--save-card`, `--save-reel`, `--refresh-token`, `--refresh-ig-token`) |
+| | `poster/pipeline.py` | `RunOptions`, `StoryBundle`, preview vs. live publish flow |
+| | `poster/config.py` | Environment variable parsers, shared HTTP timeouts & platform limits |
+| | `poster/reporting.py` | UTC logging, startup config banner, GitHub Step Summary, secret-redacted errors |
+| **News Discovery (`poster/news/`)** | `catalog.py` | All 46 approved feeds/newsrooms, host aliases, categories, emojis |
+| | `http.py` | Hardened HTTPS fetcher restricted to approved publisher hosts |
+| | `parsing.py` | RSS/Atom/newsroom/sitemap readers and HTML article extractors |
+| | `verify.py` | Original-article headline/canonical/date checks, rumor guard, price evidence |
+| | `theme.py` | Live publisher color & font scraping from article HTML + CSS |
+| | `topics.py` | Topic eligibility patterns, Threads topic tags & category keys |
+| | `trends.py` | Google Trends RSS + cross-feed entity buzz scoring |
+| | `dedup.py` | Cross-outlet duplicate detection & publisher variety scoring |
+| | `selection.py` | Concurrent feed scan & winning-story selection (`get_topic_of_the_day`) |
+| | `assets.py` | Verified photo download/dedup + stylesheet theme enrichment |
+| **AI Providers (`poster/ai/`)** | `llm.py` | Thin Gemini & Groq JSON/text HTTP clients with model fallback |
+| | `images.py` | Relatable prompt generation, Gemini/Pollinations Flux generation, zero-duplicate slot fill |
+| **Content & Copy (`poster/content/`)** | `context.py` | Clean context blocks & high-signal bullet extraction |
+| | `discussion.py` | Topic-tailored closing questions |
+| | `storyboard.py` | Carousel creative direction (local deterministic + optional Gemini/Groq) |
+| | `reel_script.py` | 45-second 6-beat Reel scripting (template, mood, voice, spoken lines) |
+| | `threads.py` | 1- or 2-part Threads copy within the 500-byte limit |
+| | `instagram.py` | Carousel & Reel captions + dynamic hashtag selection |
+| **Rendering (`poster/render/`)** | `browser.py` | Headless Chrome/Chromium discovery & shared HTML helpers |
+| | `fonts.py` | System font discovery & Pillow text wrapping |
+| | `palette.py` | Dynamic HSV palette derivation & CSS custom properties |
+| | `carousel/builder.py` | Carousel entry point (HTML/Chrome with Pillow fallback) |
+| | `carousel/html.py` + `styles.css` | Bespoke 7-theme HTML5/CSS3 carousel generator |
+| | `carousel/constants.py`, `primitives.py`, `slides.py` | Offline Pillow carousel renderer |
+| | `reel/renderer.py` | 1080×1920 30 FPS FFmpeg Reel assembly + karaoke captions |
+| | `reel/hud.py` + `hud.css` + `themes/*.css` | Transparent 6-theme HTML/CSS Reel HUD plates |
+| | `reel/audio.py` | Neural TTS (Edge/Gemini), 4-act synthesized BGM, beat SFX & mastering |
+| **Publishing (`poster/publish/`)** | `meta.py` | Shared Meta Graph credential validation, container polling, token refresh |
+| | `threads.py` | Threads API container publish + timeout recovery |
+| | `instagram.py` | Instagram single/carousel/Reel publish + ghost-publish (2207051) recovery |
+| | `media_host.py` | Public HTTPS hosting (GitHub `ig-media` branch / ImgBB) + retention pruning |
+| | `guards.py` | Live Meta 24h quota checks & minimum post cooldown enforcement |
+| **Shared Utilities (`poster/utils/`)** | `text.py` | Pure Unicode/HTML cleaning, byte weighting & smart truncation |
+| | `seeds.py` | Deterministic per-story hashes for layout/copy variation |
+| | `imaging.py` | Aspect-crop-invariant perceptual duplicate detection & RGB flattening |
+
+## Where to Edit Common Things
+
+- **Add or edit a news source:** `poster/news/catalog.py` (plus `SOURCES.md`)
+- **Tweak carousel visual styles / typography:** `poster/render/carousel/styles.css`
+- **Tweak a Reel theme's look:** `poster/render/reel/themes/<theme>.css` or `poster/render/reel/hud.css`
+- **Adjust AI prompts or style lists:** `poster/content/storyboard.py` (carousels) or `poster/content/reel_script.py` (Reels)
+- **Adjust Reel voices, BGM moods, or FFmpeg mastering:** `poster/render/reel/audio.py` and `poster/render/reel/renderer.py`
+- **Adjust Threads/Instagram copy templates & hashtags:** `poster/content/threads.py`, `poster/content/instagram.py`, `poster/content/discussion.py`
+- **Adjust Meta API rate-limit/retry/cooldown rules:** `poster/publish/guards.py`, `poster/publish/threads.py`, `poster/publish/instagram.py`

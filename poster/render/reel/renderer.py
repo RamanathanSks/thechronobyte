@@ -1,45 +1,52 @@
-"""Render 45-second 1080x1920 (9:16, 30 FPS) dynamic-template interactive Instagram Reels.
-
-Features:
-- 6 distinct viral visual templates chosen dynamically per story (NO repetitive same-template look):
-    studio_glass | bold_flash | cyber_hud | editorial_mag | swiss_brutalist | cinema_spotlight
-- Middle-stage visual + context composition (framed image & crisp context centered right in the middle)
-- Bottom-anchored word-by-word karaoke CC captions styled to match each template (clearing IG UI)
-- 6 strictly unique source/AI/editorial visuals (ZERO duplicate images across beats)
-- Calm ~45s neural voiceover + 4-act royalty-free synth music + beat-synced SFX (-15 LUFS)
-- Meta Graph API compliant H.264 High (yuv420p tv bt709, progressive, faststart) + AAC 48 kHz stereo MP4
+"""Reel video assembly: backgrounds, karaoke captions, HUD overlays and ffmpeg encode.
 """
-
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
-import html
 import logging
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
-import ai_director
-import card_generator as cg
-import html_renderer
-import reel_audio
-import reel_director
+from poster.ai.images import populate_unique_slide_images
+from poster.content.reel_script import REEL_TEMPLATES, build_local_reel_script
+from poster.render.browser import find_chromium_binary
+from poster.render.carousel.builder import coerce_source_images
+from poster.render.fonts import load_font, text_width
+from poster.render.palette import derive_css_tokens, resolve_live_palette
+from poster.render.reel.audio import (
+    SAMPLE_RATE,
+    find_ffmpeg_binary,
+    master_reel_audio,
+    synthesize_bgm_wav,
+    synthesize_sfx_wav,
+    synthesize_voiceover_and_timings,
+)
+from poster.render.reel.hud import (
+    REEL_HEIGHT,
+    REEL_WIDTH,
+    build_reel_hud_html_docs,
+    render_pillow_fallback_hud_png,
+    render_transparent_hud_png,
+)
+from poster.utils.seeds import story_seed
 
 LOGGER = logging.getLogger(__name__)
 
-REEL_WIDTH = 1080
-REEL_HEIGHT = 1920
 REEL_FPS = 30
 XFADE_SEC = 0.28
+
 
 # Bottom-anchored Closed Captions (CC) strip — sits cleanly at the bottom below the middle stage,
 # while staying safely above Instagram's bottom username/audio bar and left of right-side IG icons.
 CAP_W = 890
+
+
 CAP_H = 180
 CAP_X = 56
 CAP_Y = 1365
@@ -245,627 +252,6 @@ def _prepare_vertical_bg(
     return backdrop.convert("RGB"), True
 
 
-def _hud_shared_css(tokens: dict[str, str], template: str, allow_remote_fonts: bool) -> str:
-    """Build template-specific transparent 1080x1920 CSS for all 6 distinct viral Reel styles."""
-    font_link = f'<link rel="stylesheet" href="{html_renderer.GOOGLE_FONTS_LINK}" />' if allow_remote_fonts else ""
-
-    # Per-template visual tokens so all 6 templates look unmistakably different!
-    tpl_css = ""
-    if template == "bold_flash":
-        tpl_css = """
-        .pill { border-radius: 8px; background: var(--pop); color: var(--on-pop); border: none; font-weight: 800; }
-        .pill .dot { background: var(--on-pop); box-shadow: none; }
-        .card-shell {
-          border-radius: 14px;
-          background: rgba(8, 9, 13, 0.90);
-          border: none;
-          border-left: 10px solid var(--pop);
-          box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
-        }
-        .hook-h1 { font-family: 'Anton', Impact, sans-serif; text-transform: uppercase; letter-spacing: 0.015em; }
-        .hook-h1 .hl { background: var(--pop); color: var(--on-pop); padding: 2px 14px; border-radius: 6px; text-shadow: none; }
-        .vote-btn { border-radius: 12px; font-family: 'Anton', Impact, sans-serif; letter-spacing: 0.04em; }
-        """
-    elif template == "cyber_hud":
-        tpl_css = """
-        .pill { border-radius: 4px; background: rgba(6, 12, 16, 0.88); border: 1.5px solid var(--pop); font-family: 'JetBrains Mono', monospace; letter-spacing: 0.14em; }
-        .handle-chip { border-radius: 4px; border: 1px solid rgba(var(--pop-rgb), 0.45); color: var(--pop); }
-        .card-shell {
-          border-radius: 4px;
-          background: rgba(5, 10, 15, 0.88);
-          border: 1.5px solid rgba(var(--pop-rgb), 0.72);
-          box-shadow: 0 0 36px rgba(var(--pop-rgb), 0.18), inset 0 0 24px rgba(var(--pop-rgb), 0.08);
-        }
-        .card-micro::before { content: '// '; opacity: 0.85; }
-        .hook-h1 { font-family: 'Space Grotesk', sans-serif; font-weight: 800; letter-spacing: -0.02em; }
-        .bd-num { border-radius: 4px; }
-        .vote-btn { border-radius: 4px; font-family: 'JetBrains Mono', monospace; }
-        """
-    elif template == "editorial_mag":
-        tpl_css = """
-        .pill { border-radius: 4px; background: rgba(14, 13, 12, 0.85); border: 1px solid rgba(245, 240, 232, 0.35); letter-spacing: 0.16em; }
-        .card-shell {
-          border-radius: 10px;
-          background: rgba(16, 15, 14, 0.88);
-          border: 1px solid rgba(245, 240, 232, 0.25);
-          border-top: 4px solid var(--pop);
-          box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
-        }
-        .hook-h1 { font-family: 'Playfair Display', Georgia, serif; font-weight: 900; line-height: 1.08; letter-spacing: -0.015em; }
-        .setup-h2, .catch-p { font-family: 'Playfair Display', Georgia, serif; font-weight: 700; }
-        .stat-num { font-family: 'Playfair Display', Georgia, serif; font-weight: 900; }
-        .bd-num { border-radius: 999px; }
-        .vote-btn { border-radius: 8px; }
-        """
-    elif template == "swiss_brutalist":
-        tpl_css = """
-        .pill { border-radius: 0; background: #f6f4ee; color: #0a0b0e; border: 3px solid #0a0b0e; box-shadow: 5px 5px 0 var(--pop); font-weight: 800; }
-        .pill .dot { background: var(--pop); box-shadow: none; }
-        .handle-chip { border-radius: 0; background: #0a0b0e; border: 2px solid #f6f4ee; color: #f6f4ee; }
-        .card-shell {
-          border-radius: 0;
-          background: #f6f4ee;
-          color: #0b0c10;
-          border: 3px solid #0b0c10;
-          box-shadow: 10px 10px 0 var(--pop);
-        }
-        .card-shell h1, .card-shell h2, .card-shell p, .card-shell .bd-txt, .card-shell .stat-lbl, .card-shell .stat-sub, .card-shell .spec-v {
-          color: #0b0c10 !important;
-          text-shadow: none !important;
-        }
-        .card-shell .card-micro, .card-shell .bd-title, .card-shell .pause-head, .card-shell .vote-title, .card-shell .spec-k {
-          color: var(--on-pop) !important;
-          background: var(--pop);
-          display: inline-block;
-          padding: 5px 12px;
-        }
-        .card-shell .stat-num { color: #0b0c10 !important; text-shadow: 4px 4px 0 var(--pop) !important; }
-        .card-shell .bd-item, .card-shell .spec-row { border-top: 2px solid rgba(11, 12, 16, 0.22); }
-        .card-shell .bd-num { border-radius: 0; background: #0b0c10; color: #f6f4ee; }
-        .hook-h1 { font-family: 'Anton', Impact, sans-serif; text-transform: uppercase; color: #ffffff; }
-        .hook-h1 .hl { background: var(--pop); color: var(--on-pop); padding: 2px 10px; }
-        .vote-btn { border-radius: 0; border: 3px solid #0b0c10 !important; }
-        .vote-btn.b { background: #0b0c10 !important; color: #f6f4ee !important; }
-        """
-    elif template == "cinema_spotlight":
-        tpl_css = """
-        .scrim-top { height: 240px !important; background: linear-gradient(180deg, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.45) 65%, rgba(0,0,0,0) 100%) !important; }
-        .scrim-bottom { height: 520px !important; background: linear-gradient(0deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.68) 58%, rgba(0,0,0,0) 100%) !important; }
-        .pill { border-radius: 999px; background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.25); }
-        .card-shell {
-          border-radius: 20px;
-          background: rgba(8, 10, 14, 0.56);
-          border: 1px solid rgba(255, 255, 255, 0.16);
-          border-bottom: 4px solid var(--pop);
-          box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
-        }
-        .hook-h1 { font-family: 'Space Grotesk', sans-serif; font-weight: 800; letter-spacing: -0.025em; }
-        .vote-btn { border-radius: 16px; }
-        """
-    else:  # studio_glass (MKBHD / Cleo)
-        tpl_css = """
-        .card-shell {
-          border-radius: 28px;
-          background: rgba(10, 12, 18, 0.84);
-          border: 1.5px solid rgba(var(--pop-rgb), 0.52);
-          box-shadow: 0 26px 68px rgba(0, 0, 0, 0.64);
-        }
-        .hook-h1 { font-family: 'Anton', Impact, sans-serif; text-transform: uppercase; letter-spacing: 0.012em; }
-        .vote-btn { border-radius: 20px; }
-        """
-
-    return f"""{font_link}
-<style>
-  :root {{
-    --pop: {tokens['pop']};
-    --pop-rgb: {tokens['pop_rgb']};
-    --on-pop: {tokens['on_pop']};
-    --wash-rgb: {tokens['wash_rgb']};
-  }}
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  html, body {{
-    width: {REEL_WIDTH}px;
-    height: {REEL_HEIGHT}px;
-    overflow: hidden;
-    background: transparent !important;
-    color: #ffffff;
-    font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
-    -webkit-font-smoothing: antialiased;
-  }}
-  .hud {{
-    position: relative;
-    width: {REEL_WIDTH}px;
-    height: {REEL_HEIGHT}px;
-    background: transparent;
-  }}
-  .scrim-top {{
-    position: absolute; top: 0; left: 0; right: 0; height: 340px;
-    background: linear-gradient(180deg, rgba(6,8,14,0.86) 0%, rgba(6,8,14,0.34) 60%, rgba(6,8,14,0) 100%);
-    pointer-events: none;
-  }}
-  .scrim-bottom {{
-    position: absolute; left: 0; right: 0; bottom: 0; height: 520px;
-    background: linear-gradient(0deg, rgba(6,8,14,0.92) 0%, rgba(6,8,14,0.56) 55%, rgba(6,8,14,0) 100%);
-    pointer-events: none;
-  }}
-
-  /* Top Safe Header (strictly inside IG Reels top safe zone y >= 225) */
-  .safe-top {{
-    position: absolute;
-    top: 225px;
-    left: 56px;
-    right: 56px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    z-index: 10;
-  }}
-  .pill {{
-    display: inline-flex;
-    align-items: center;
-    gap: 11px;
-    padding: 11px 22px;
-    border-radius: 999px;
-    background: rgba(12, 14, 22, 0.78);
-    border: 1.5px solid rgba(255, 255, 255, 0.22);
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 21px;
-    font-weight: 700;
-    letter-spacing: 0.11em;
-    text-transform: uppercase;
-    color: #ffffff;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-  }}
-  .pill .dot {{
-    width: 11px; height: 11px; border-radius: 50%;
-    background: var(--pop);
-    box-shadow: 0 0 14px var(--pop);
-  }}
-  .pill.rumor {{
-    background: var(--pop);
-    color: var(--on-pop);
-    border-color: transparent;
-  }}
-  .pill.rumor .dot {{
-    background: var(--on-pop);
-    box-shadow: none;
-  }}
-  .handle-chip {{
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 19px;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.85);
-    padding: 9px 18px;
-    border-radius: 999px;
-    background: rgba(10, 12, 18, 0.62);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-  }}
-
-  /* MIDDLE HERO STAGE:
-     - When beat has a framed upper-middle photo (mode-below-media), context sits directly beneath photo (y: 880..1310).
-     - When beat has full-bleed / editorial backdrop (mode-center), context sits dead-center in the middle (y: 350..1310). */
-  .stage-center {{
-    position: absolute;
-    top: 350px;
-    bottom: 580px;
-    left: 56px;
-    right: 120px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    z-index: 10;
-  }}
-  .stage-below-media {{
-    position: absolute;
-    top: 885px;
-    height: 430px;
-    left: 56px;
-    right: 120px;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-start;
-    z-index: 10;
-  }}
-
-  .card-shell {{
-    padding: 28px 32px;
-  }}
-  .card-micro {{
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 17px;
-    font-weight: 700;
-    letter-spacing: 0.13em;
-    text-transform: uppercase;
-    color: var(--pop);
-    margin-bottom: 12px;
-  }}
-  .hl {{
-    color: var(--pop);
-    text-shadow: 0 0 28px rgba(var(--pop-rgb), 0.42);
-  }}
-
-  /* Hook Headline */
-  .hook-bar {{
-    width: 80px; height: 7px; border-radius: 4px;
-    background: var(--pop);
-    margin-bottom: 16px;
-    box-shadow: 0 0 22px rgba(var(--pop-rgb), 0.75);
-  }}
-  .hook-h1 {{
-    line-height: 1.06;
-    color: #ffffff;
-    text-shadow: 0 10px 30px rgba(0, 0, 0, 0.85);
-  }}
-
-  /* Setup Card */
-  .setup-h2 {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 36px;
-    font-weight: 700;
-    line-height: 1.22;
-    letter-spacing: -0.018em;
-    color: #ffffff;
-  }}
-
-  /* Deep-Dive 01/02/03 Card */
-  .bd-title {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 24px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--pop);
-    margin-bottom: 12px;
-  }}
-  .bd-item {{
-    display: flex;
-    align-items: flex-start;
-    gap: 14px;
-    padding: 10px 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.14);
-  }}
-  .bd-num {{
-    flex: 0 0 38px;
-    height: 38px;
-    border-radius: 10px;
-    background: var(--pop);
-    color: var(--on-pop);
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 17px;
-    font-weight: 700;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }}
-  .bd-txt {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 25px;
-    font-weight: 600;
-    line-height: 1.24;
-    color: #ffffff;
-  }}
-
-  /* Numbers / Stat Spotlight */
-  .stat-num {{
-    font-family: 'Anton', 'Space Grotesk', sans-serif;
-    line-height: 0.98;
-    color: var(--pop);
-    text-shadow: 0 10px 36px rgba(var(--pop-rgb), 0.42);
-    margin: 4px 0 10px 0;
-  }}
-  .stat-lbl {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 24px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: #ffffff;
-    margin-bottom: 10px;
-  }}
-  .stat-sub {{
-    font-size: 26px;
-    font-weight: 500;
-    line-height: 1.32;
-    color: rgba(238, 240, 246, 0.92);
-  }}
-
-  /* Reality Check (Upside vs Catch) */
-  .catch-stack {{
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }}
-  .catch-row {{
-    padding: 20px 26px;
-  }}
-  .catch-p {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 27px;
-    font-weight: 700;
-    line-height: 1.24;
-    color: #ffffff;
-  }}
-
-  /* Interactive Closer (Vote OR Pause Brief) */
-  .vote-title {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 28px;
-    font-weight: 700;
-    letter-spacing: 0.10em;
-    text-transform: uppercase;
-    color: var(--pop);
-    margin-bottom: 24px;
-    text-align: center;
-  }}
-  .vote-options {{
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 18px;
-  }}
-  .vote-btn {{
-    padding: 28px 16px;
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 32px;
-    font-weight: 700;
-    text-align: center;
-  }}
-  .vote-btn.a {{
-    background: var(--pop);
-    color: var(--on-pop);
-  }}
-  .vote-btn.b {{
-    background: rgba(255, 255, 255, 0.12);
-    color: #ffffff;
-    border: 1.5px solid rgba(255, 255, 255, 0.28);
-  }}
-  .pause-head {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 28px;
-    font-weight: 700;
-    color: var(--pop);
-    letter-spacing: 0.08em;
-    margin-bottom: 18px;
-  }}
-  .spec-row {{
-    padding: 13px 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.14);
-  }}
-  .spec-k {{
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 15px;
-    font-weight: 700;
-    color: var(--pop);
-    letter-spacing: 0.12em;
-    margin-bottom: 5px;
-  }}
-  .spec-v {{
-    font-size: 26px;
-    font-weight: 600;
-    line-height: 1.26;
-    color: #ffffff;
-  }}
-  {tpl_css}
-</style>"""
-
-
-def build_reel_hud_html_docs(
-    topic: dict,
-    reel_script: dict[str, Any],
-    palette: dict,
-    *,
-    handle: str = "@thechronobyte",
-    framed_flags: list[bool] | None = None,
-    allow_remote_fonts: bool | None = None,
-) -> list[str]:
-    """Build transparent 1080x1920 HTML HUD overlays matched to the story's dynamic Reel template."""
-    if allow_remote_fonts is None:
-        allow_remote_fonts = os.getenv("ALLOW_REMOTE_FONTS", "true").strip().lower() != "false"
-    template = str(reel_script.get("template") or "studio_glass").strip().lower()
-    if template not in reel_director.REEL_TEMPLATES:
-        template = "studio_glass"
-    tokens = html_renderer._derive_css_tokens(palette, "pubity_flash")
-    css = _hud_shared_css(tokens, template, allow_remote_fonts=allow_remote_fonts)
-    is_rumor = bool(topic.get("is_rumor"))
-    beats = reel_script.get("beats") or []
-    flags = framed_flags if (framed_flags and len(framed_flags) >= len(beats)) else [False] * len(beats)
-    docs: list[str] = []
-
-    for idx, beat in enumerate(beats[:8]):
-        kind = str(beat.get("kind") or "")
-        kicker = html.escape(str(beat.get("kicker") or topic.get("topic_tag") or "TECH").upper())
-        pill_cls = "pill rumor" if (is_rumor and idx == 0) else "pill"
-        has_framed = bool(flags[idx])
-        stage_cls = "stage-below-media" if has_framed else "stage-center"
-
-        top_bar = (
-            f'<div class="safe-top">'
-            f'  <div class="{pill_cls}"><span class="dot"></span>{kicker}</div>'
-            f'  <div class="handle-chip">{html.escape(handle)}</div>'
-            f"</div>"
-        )
-
-        if kind == "hook":
-            raw_banner = str(beat.get("banner") or topic.get("text") or "")
-            hl_html = html_renderer._format_highlighted_text(raw_banner, highlight_class="hl")
-            plain_len = len(raw_banner.replace("==", ""))
-            if has_framed:
-                fsize = 64 if plain_len <= 36 else (54 if plain_len <= 56 else 46)
-            else:
-                fsize = 82 if plain_len <= 34 else (70 if plain_len <= 52 else 58)
-            wrap_cls = "card-shell" if template in {"bold_flash", "cyber_hud", "editorial_mag"} else ""
-            inner = (
-                f'<div class="{stage_cls}">'
-                f'  <div class="{wrap_cls}">'
-                f'    <div class="hook-bar"></div>'
-                f'    <h1 class="hook-h1" style="font-size:{fsize}px;">{hl_html}</h1>'
-                f"  </div>"
-                f"</div>"
-            )
-        elif kind in {"setup", "shift"}:
-            chip_lbl = html.escape(str(beat.get("chip_label") or "THE BREAKDOWN"))
-            chip_txt = html.escape(str(beat.get("chip_text") or ""))
-            inner = (
-                f'<div class="{stage_cls}">'
-                f'  <div class="card-shell">'
-                f'    <div class="card-micro">{chip_lbl}</div>'
-                f'    <h2 class="setup-h2">{chip_txt}</h2>'
-                f"  </div>"
-                f"</div>"
-            )
-        elif kind == "deep_dive":
-            bd_title = html.escape(str(beat.get("title") or "HOW IT BREAKS DOWN"))
-            raw_bullets = beat.get("bullets") if isinstance(beat.get("bullets"), list) else []
-            items_html = "".join(
-                f'<div class="bd-item"><div class="bd-num">0{bi}</div><div class="bd-txt">{html.escape(str(b))}</div></div>'
-                for bi, b in enumerate(raw_bullets[:3], start=1)
-            )
-            inner = (
-                f'<div class="{stage_cls}">'
-                f'  <div class="card-shell">'
-                f'    <div class="bd-title">{bd_title}</div>'
-                f"    {items_html}"
-                f"  </div>"
-                f"</div>"
-            )
-        elif kind in {"numbers", "proof"}:
-            stat = html.escape(str(beat.get("stat") or "NEW"))
-            stat_lbl = html.escape(str(beat.get("stat_label") or "KEY UPGRADE"))
-            sub = html.escape(str(beat.get("sub_fact") or ""))
-            if has_framed:
-                s_px = 104 if len(stat) <= 6 else (82 if len(stat) <= 10 else 64)
-            else:
-                s_px = 142 if len(stat) <= 6 else (106 if len(stat) <= 10 else 80)
-            inner = (
-                f'<div class="{stage_cls}">'
-                f'  <div class="card-shell">'
-                f'    <div class="card-micro">{kicker}</div>'
-                f'    <div class="stat-num" style="font-size:{s_px}px;">{stat}</div>'
-                f'    <div class="stat-lbl">{stat_lbl}</div>'
-                f'    <div class="stat-sub">{sub}</div>'
-                f"  </div>"
-                f"</div>"
-            )
-        elif kind == "catch":
-            ll = html.escape(str(beat.get("left_label") or "THE UPSIDE"))
-            lt = html.escape(str(beat.get("left_text") or ""))
-            rl = html.escape(str(beat.get("right_label") or "THE CATCH"))
-            rt = html.escape(str(beat.get("right_text") or ""))
-            inner = (
-                f'<div class="{stage_cls}">'
-                f'  <div class="catch-stack">'
-                f'    <div class="card-shell catch-row"><div class="card-micro">{ll}</div><p class="catch-p">{lt}</p></div>'
-                f'    <div class="card-shell catch-row"><div class="card-micro">{rl}</div><p class="catch-p">{rt}</p></div>'
-                f"  </div>"
-                f"</div>"
-            )
-        else:
-            mode = str(beat.get("mode") or "vote")
-            if mode == "pause_specs" and beat.get("specs"):
-                rows = "".join(
-                    f'<div class="spec-row"><div class="spec-k">{html.escape(str(s["k"]))}</div>'
-                    f'<div class="spec-v">{html.escape(str(s["v"]))}</div></div>'
-                    for s in beat["specs"][:4]
-                )
-                inner = (
-                    f'<div class="stage-center">'
-                    f'  <div class="card-shell">'
-                    f'    <div class="pause-head">{html.escape(str(beat.get("pause_title") or "⏸ PAUSE FOR FULL BRIEF"))}</div>'
-                    f"    {rows}"
-                    f"  </div>"
-                    f"</div>"
-                )
-            else:
-                inner = (
-                    f'<div class="stage-center">'
-                    f'  <div class="card-shell">'
-                    f'    <div class="vote-title">{html.escape(str(beat.get("prompt_line") or "DROP YOUR VOTE"))}</div>'
-                    f'    <div class="vote-options">'
-                    f'      <div class="vote-btn a">{html.escape(str(beat.get("option_a") or "COP 🔥"))}</div>'
-                    f'      <div class="vote-btn b">{html.escape(str(beat.get("option_b") or "SKIP 💀"))}</div>'
-                    f"    </div>"
-                    f"  </div>"
-                    f"</div>"
-                )
-
-        body = (
-            f'<div class="hud">'
-            f'  <div class="scrim-top"></div>'
-            f'  <div class="scrim-bottom"></div>'
-            f"  {top_bar}"
-            f"  {inner}"
-            f"</div>"
-        )
-        docs.append(
-            f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" />{css}</head><body>{body}</body></html>'
-        )
-    return docs
-
-
-def _render_transparent_hud_png(chrome_bin: str, html_doc: str, out_png: Path, work_dir: Path, idx: int) -> Path:
-    html_path = work_dir / f"hud-{idx:02d}.html"
-    profile_dir = work_dir / f"hud-prof-{idx:02d}"
-    profile_dir.mkdir(parents=True, exist_ok=True)
-    html_path.write_text(html_doc, encoding="utf-8")
-
-    cmd = [
-        chrome_bin,
-        "--headless=new",
-        "--no-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-gpu",
-        "--hide-scrollbars",
-        "--disable-extensions",
-        "--disable-background-networking",
-        "--default-background-color=00000000",
-        f"--user-data-dir={profile_dir}",
-        f"--window-size={REEL_WIDTH},{REEL_HEIGHT}",
-        "--force-device-scale-factor=1",
-        "--virtual-time-budget=2200",
-        f"--screenshot={out_png.resolve()}",
-        html_path.resolve().as_uri(),
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=35)
-    if res.returncode != 0 or not out_png.is_file():
-        raise RuntimeError(f"Transparent Chrome HUD screenshot failed (rc={res.returncode}): {res.stderr[:200]}")
-    return out_png
-
-
-def _render_pillow_fallback_hud_png(
-    beat: dict[str, Any],
-    palette: dict,
-    out_png: Path,
-    handle: str,
-    *,
-    has_framed: bool = False,
-) -> Path:
-    """Clean transparent RGBA Pillow HUD fallback (middle-aligned) when Chrome is unavailable."""
-    canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
-    accent = tuple(int(v) for v in palette.get("accent", (245, 175, 45)))
-    draw = ImageDraw.Draw(canvas)
-    draw.rounded_rectangle((56, 225, 420, 285), radius=30, fill=(12, 14, 20, 210), outline=(*accent, 230), width=2)
-    draw.text((84, 242), str(beat.get("kicker") or "TECH")[:20].upper(), font=cg._load_font("display", 24), fill=(255, 255, 255, 255))
-    title_txt = str(
-        beat.get("banner")
-        or beat.get("chip_text")
-        or (" · ".join(beat["bullets"][:2]) if isinstance(beat.get("bullets"), list) else "")
-        or beat.get("stat")
-        or beat.get("left_text")
-        or beat.get("prompt_line")
-        or beat.get("pause_title")
-        or ""
-    ).replace("==", "")
-    font = cg._load_font("display", 46 if has_framed else 54)
-    lines = cg._wrap_text(draw, title_txt, font, REEL_WIDTH - 200, max_lines=4)
-    y = 920 if has_framed else 760
-    for ln in lines:
-        draw.text((58, y + 3), ln, font=font, fill=(0, 0, 0, 200))
-        draw.text((56, y), ln, font=font, fill=(255, 255, 255, 255))
-        y += 62
-    draw.text((REEL_WIDTH - 280, 242), handle, font=cg._load_font("mono", 20), fill=(255, 255, 255, 210))
-    canvas.save(out_png, format="PNG")
-    return out_png
-
-
 def _group_words_into_phrases(word_timings: list[dict[str, Any]], max_words: int = 4, max_chars: int = 28) -> list[list[dict[str, Any]]]:
     """Group word timestamps into calm, readable 3-4 word bottom CC phrases."""
     phrases: list[list[dict[str, Any]]] = []
@@ -908,7 +294,7 @@ def _render_karaoke_concat(
 
     font_kind = "mono" if template == "cyber_hud" else "display"
     base_size = 44 if template == "cyber_hud" else 48
-    font = cg._load_font(font_kind, base_size)
+    font = load_font(font_kind, base_size)
     phrases = _group_words_into_phrases(word_timings)
     segments: list[tuple[Path, float]] = []
     cursor_t = 0.0
@@ -935,12 +321,12 @@ def _render_karaoke_concat(
             img = Image.new("RGBA", (CAP_W, CAP_H), (0, 0, 0, 0))
             draw = ImageDraw.Draw(img)
             pad_x, pad_y, gap = 14, 9, 15
-            widths = [int(cg._text_width(draw, w, font)) + (pad_x * 2 if i == active_i else 0) for i, w in enumerate(words)]
+            widths = [int(text_width(draw, w, font)) + (pad_x * 2 if i == active_i else 0) for i, w in enumerate(words)]
             total_w = sum(widths) + gap * max(0, len(words) - 1)
             use_font = font
             if total_w > CAP_W - 28:
-                use_font = cg._load_font(font_kind, 38)
-                widths = [int(cg._text_width(draw, w, use_font)) + (pad_x * 2 if i == active_i else 0) for i, w in enumerate(words)]
+                use_font = load_font(font_kind, 38)
+                widths = [int(text_width(draw, w, use_font)) + (pad_x * 2 if i == active_i else 0) for i, w in enumerate(words)]
                 total_w = sum(widths) + gap * max(0, len(words) - 1)
 
             x = max(10, (CAP_W - total_w) // 2)
@@ -1004,7 +390,7 @@ def _render_karaoke_concat(
 def _write_hud_concat(hud_pngs: list[Path], beat_windows: list[tuple[float, float]], work_dir: Path) -> Path:
     manifest = work_dir / "hud.concat.txt"
     lines = ["ffconcat version 1.0"]
-    for png, (t_start, t_end) in zip(hud_pngs, beat_windows):
+    for png, (t_start, t_end) in zip(hud_pngs, beat_windows, strict=False):
         escaped = png.resolve().as_posix().replace("'", "'\\''")
         lines.append(f"file '{escaped}'")
         lines.append(f"duration {max(0.1, t_end - t_start):.4f}")
@@ -1029,18 +415,18 @@ def render_news_reel(
 ) -> dict[str, Any]:
     """Render a complete ~45-second 1080x1920 30 FPS dynamic-template Instagram Reel MP4 + cover JPEG."""
     started = time.monotonic()
-    ffmpeg_bin = reel_audio.find_ffmpeg_binary()
+    ffmpeg_bin = find_ffmpeg_binary()
     if not ffmpeg_bin:
         raise RuntimeError("FFmpeg binary not found; install ffmpeg or imageio-ffmpeg to render Reels.")
 
-    coerced_imgs = cg._coerce_source_images(source_images, topic)
+    coerced_imgs = coerce_source_images(source_images, topic)
     live_theme = source_theme if source_theme is not None else topic.get("source_theme")
-    seed = cg._topic_seed(topic)
-    palette = cg._resolve_live_palette(coerced_imgs, live_theme, seed)
-    tokens = html_renderer._derive_css_tokens(palette, "pubity_flash")
-    script = reel_script if isinstance(reel_script, dict) and reel_script.get("beats") else reel_director.build_local_reel_script(topic)
+    seed = story_seed(topic)
+    palette = resolve_live_palette(coerced_imgs, live_theme, seed)
+    tokens = derive_css_tokens(palette, "pubity_flash")
+    script = reel_script if isinstance(reel_script, dict) and reel_script.get("beats") else build_local_reel_script(topic)
     template = str(script.get("template") or "studio_glass").strip().lower()
-    if template not in reel_director.REEL_TEMPLATES:
+    if template not in REEL_TEMPLATES:
         template = "studio_glass"
     beats = list(script["beats"])[:8]
 
@@ -1051,7 +437,7 @@ def render_news_reel(
         "slides": [{"layout": "photo_caption", "image_prompt": b.get("image_prompt", "")} for b in inner_beats],
         "closer": {"image_prompt": beats[-1].get("image_prompt", "") if len(beats) > 1 else ""},
     }
-    unique_slots = ai_director.populate_unique_slide_images(
+    unique_slots = populate_unique_slide_images(
         topic,
         visual_board,
         coerced_imgs,
@@ -1067,7 +453,7 @@ def render_news_reel(
         work_dir = Path(tmp)
 
         # 1) Calm neural voiceover + exact millisecond word timestamps + aligned beat cut windows.
-        audio_info = reel_audio.synthesize_voiceover_and_timings(
+        audio_info = synthesize_voiceover_and_timings(
             script, work_dir, ffmpeg_bin, allow_network=allow_network_tts
         )
         total_dur = float(audio_info["total_duration"])
@@ -1075,9 +461,9 @@ def render_news_reel(
         word_timings = audio_info["word_timings"]
 
         # 2) Synthesize 4-act copyright-free synth music bed + beat-synced SFX & master stereo audio.
-        bgm_wav = reel_audio.synthesize_bgm_wav(work_dir / "bgm.wav", total_dur, mood=script.get("audio_mood", "clean_minimal"), seed=seed)
-        sfx_wav = reel_audio.synthesize_sfx_wav(work_dir / "sfx.wav", total_dur, beat_windows, seed=seed)
-        master_wav = reel_audio.master_reel_audio(
+        bgm_wav = synthesize_bgm_wav(work_dir / "bgm.wav", total_dur, mood=script.get("audio_mood", "clean_minimal"), seed=seed)
+        sfx_wav = synthesize_sfx_wav(work_dir / "sfx.wav", total_dur, beat_windows, seed=seed)
+        master_wav = master_reel_audio(
             ffmpeg_bin,
             audio_info["voice_wav"],
             bgm_wav,
@@ -1116,23 +502,23 @@ def render_news_reel(
             allow_remote_fonts=allow_remote_fonts,
         )
         hud_pngs = [work_dir / f"hud_{idx:02d}.png" for idx in range(len(hud_docs))]
-        chrome_bin = html_renderer.find_chromium_binary()
+        chrome_bin = find_chromium_binary()
         if chrome_bin and os.getenv("CARD_RENDERER", "auto").strip().lower() != "pillow":
             try:
                 with ThreadPoolExecutor(max_workers=min(4, len(hud_docs))) as pool:
                     futs = [
-                        pool.submit(_render_transparent_hud_png, chrome_bin, doc, dst, work_dir, idx)
-                        for idx, (doc, dst) in enumerate(zip(hud_docs, hud_pngs))
+                        pool.submit(render_transparent_hud_png, chrome_bin, doc, dst, work_dir, idx)
+                        for idx, (doc, dst) in enumerate(zip(hud_docs, hud_pngs, strict=True))
                     ]
                     for f in futs:
                         f.result()
             except Exception as error:
                 LOGGER.warning("[Reel Visual] Chrome HUD failed (%s); using Pillow HUD fallback.", type(error).__name__)
-                for beat, dst, flg in zip(beats, hud_pngs, framed_flags):
-                    _render_pillow_fallback_hud_png(beat, palette, dst, handle, has_framed=flg)
+                for beat, dst, flg in zip(beats, hud_pngs, framed_flags, strict=False):
+                    render_pillow_fallback_hud_png(beat, palette, dst, handle, has_framed=flg)
         else:
-            for beat, dst, flg in zip(beats, hud_pngs, framed_flags):
-                _render_pillow_fallback_hud_png(beat, palette, dst, handle, has_framed=flg)
+            for beat, dst, flg in zip(beats, hud_pngs, framed_flags, strict=False):
+                render_pillow_fallback_hud_png(beat, palette, dst, handle, has_framed=flg)
 
         # Export crisp 1080x1920 9:16 cover JPEG (Beat 1 middle-stage visual + Beat 1 transparent HUD).
         with Image.open(bg_paths[0]) as bg0, Image.open(hud_pngs[0]) as hud0:
@@ -1235,7 +621,7 @@ def render_news_reel(
             "-r", str(REEL_FPS),
             "-c:a", "aac",
             "-b:a", "128k",
-            "-ar", str(reel_audio.SAMPLE_RATE),
+            "-ar", str(SAMPLE_RATE),
             "-ac", "2",
             "-movflags", "+faststart",
             "-shortest",

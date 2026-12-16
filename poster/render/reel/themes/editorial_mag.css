@@ -1,0 +1,15 @@
+/* Reel HUD theme: editorial_mag */
+
+.pill { border-radius: 4px; background: rgba(14, 13, 12, 0.85); border: 1px solid rgba(245, 240, 232, 0.35); letter-spacing: 0.16em; }
+.card-shell {
+  border-radius: 10px;
+  background: rgba(16, 15, 14, 0.88);
+  border: 1px solid rgba(245, 240, 232, 0.25);
+  border-top: 4px solid var(--pop);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+.hook-h1 { font-family: 'Playfair Display', Georgia, serif; font-weight: 900; line-height: 1.08; letter-spacing: -0.015em; }
+.setup-h2, .catch-p { font-family: 'Playfair Display', Georgia, serif; font-weight: 700; }
+.stat-num { font-family: 'Playfair Display', Georgia, serif; font-weight: 900; }
+.bd-num { border-radius: 999px; }
+.vote-btn { border-radius: 8px; }

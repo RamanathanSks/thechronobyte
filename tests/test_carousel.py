@@ -1,4 +1,6 @@
-"""Offline tests for the 1080x1350 editorial news card generator."""
+"""Offline tests for the 1080x1350 editorial news card & carousel renderer."""
+
+from __future__ import annotations
 
 import tempfile
 import unittest
@@ -7,10 +9,12 @@ from pathlib import Path
 
 from PIL import Image
 
-import card_generator as cg
+from poster.render import palette as pal
+from poster.render.carousel import builder, constants
+from poster.utils.seeds import story_seed
 
 
-class CardGeneratorTests(unittest.TestCase):
+class CarouselRendererTests(unittest.TestCase):
     def setUp(self):
         self.topic = {
             "source": "OpenAI",
@@ -27,7 +31,7 @@ class CardGeneratorTests(unittest.TestCase):
 
     def test_renders_exact_1080x1350_jpeg_card(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            out = cg.render_news_card(self.topic, Path(tmpdir) / "card.jpg")
+            out = builder.render_news_card(self.topic, Path(tmpdir) / "card.jpg")
             self.assertTrue(out.is_file())
             with Image.open(out) as img:
                 self.assertEqual(img.format, "JPEG")
@@ -37,13 +41,13 @@ class CardGeneratorTests(unittest.TestCase):
     def test_all_card_themes_render_distinct_valid_jpegs(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             sizes = []
-            for theme in cg.CARD_THEMES:
-                out = cg.render_news_card(self.topic, Path(tmpdir) / f"{theme}.jpg", theme=theme)
+            for theme in constants.CARD_THEMES:
+                out = builder.render_news_card(self.topic, Path(tmpdir) / f"{theme}.jpg", theme=theme)
                 with Image.open(out) as img:
                     self.assertEqual(img.size, (1080, 1350))
                     self.assertEqual(img.mode, "RGB")
                 sizes.append(out.read_bytes())
-            self.assertEqual(len(set(sizes)), len(cg.CARD_THEMES))
+            self.assertEqual(len(set(sizes)), len(constants.CARD_THEMES))
 
     def test_handles_very_long_headlines_and_paragraphs_without_error(self):
         long_topic = {
@@ -54,7 +58,7 @@ class CardGeneratorTests(unittest.TestCase):
             "paragraphs": ["Long technical paragraph with detailed metrics. " * 40],
         }
         with tempfile.TemporaryDirectory() as tmpdir:
-            out = cg.render_news_card(long_topic, Path(tmpdir) / "long.jpg")
+            out = builder.render_news_card(long_topic, Path(tmpdir) / "long.jpg")
             self.assertGreater(out.stat().st_size, 10_000)
 
     def test_carousel_renders_multiple_1080x1350_slides_across_all_themes(self):
@@ -68,8 +72,8 @@ class CardGeneratorTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as tmpdir:
             cover_bytes = []
-            for theme in cg.CARD_THEMES:
-                slides = cg.render_news_carousel(
+            for theme in constants.CARD_THEMES:
+                slides = builder.render_news_carousel(
                     rich_topic,
                     Path(tmpdir) / theme,
                     theme=theme,
@@ -85,7 +89,7 @@ class CardGeneratorTests(unittest.TestCase):
                         self.assertEqual(img.size, (1080, 1350))
                         self.assertEqual(img.mode, "RGB")
                 cover_bytes.append(slides[0].read_bytes())
-            self.assertEqual(len(set(cover_bytes)), len(cg.CARD_THEMES))
+            self.assertEqual(len(set(cover_bytes)), len(constants.CARD_THEMES))
 
     def test_carousel_uses_source_images_and_adapts_layout_without_error(self):
         hero_landscape = Image.new("RGB", (1600, 900), (24, 92, 168))
@@ -105,7 +109,7 @@ class CardGeneratorTests(unittest.TestCase):
             "discussion_prompt": "Which hardware upgrade makes the biggest difference for daily use?",
         }
         with tempfile.TemporaryDirectory() as tmpdir:
-            slides = cg.render_news_carousel(
+            slides = builder.render_news_carousel(
                 rich_topic,
                 Path(tmpdir) / "apple_photos",
                 max_slides=5,
@@ -117,27 +121,27 @@ class CardGeneratorTests(unittest.TestCase):
                 with Image.open(slide) as img:
                     self.assertEqual((img.format, img.size, img.mode), ("JPEG", (1080, 1350), "RGB"))
 
-            spec = cg._compose_post_template(
-                rich_topic, cg._coerce_source_images([wide_banner], rich_topic), None, cg._topic_seed(rich_topic)
+            spec = builder._compose_post_template(
+                rich_topic, builder.coerce_source_images([wide_banner], rich_topic), None, story_seed(rich_topic)
             )
             self.assertNotEqual(spec["layout"], "full_bleed_hero")
 
             # No static pre-defined company palette table; palettes come live from source CSS & photos.
-            self.assertFalse(hasattr(cg, "SOURCE_PALETTES"))
+            self.assertFalse(hasattr(constants, "SOURCE_PALETTES"))
             css_theme = {
                 "polarity": "dark",
                 "accents": [[230, 88, 42], [68, 196, 152]],
                 "backgrounds": [[20, 20, 19]],
                 "font_hint": "serif",
             }
-            live_pal = cg._resolve_live_palette(cg._coerce_source_images([hero_landscape], rich_topic), css_theme, 42)
+            live_pal = pal.resolve_live_palette(builder.coerce_source_images([hero_landscape], rich_topic), css_theme, 42)
             self.assertEqual(live_pal["origin"], "scraped_css+source_photo")
-            photo_only_pal = cg._resolve_live_palette(cg._coerce_source_images([wide_banner], rich_topic), None, 42)
+            photo_only_pal = pal.resolve_live_palette(builder.coerce_source_images([wide_banner], rich_topic), None, 42)
             self.assertEqual(photo_only_pal["origin"], "source_photo")
             self.assertNotEqual(live_pal["accent"], photo_only_pal["accent"])
 
             # Legacy theme aliases stay supported cleanly.
-            legacy_out = cg.render_news_card(
+            legacy_out = builder.render_news_card(
                 rich_topic,
                 Path(tmpdir) / "legacy.jpg",
                 theme="dark_duotone",
@@ -146,7 +150,7 @@ class CardGeneratorTests(unittest.TestCase):
             )
             self.assertTrue(legacy_out.is_file())
 
-            rumor_out = cg.render_news_card(
+            rumor_out = builder.render_news_card(
                 {**rich_topic, "is_rumor": True},
                 Path(tmpdir) / "rumor.jpg",
                 theme="dark_duotone",

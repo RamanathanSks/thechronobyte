@@ -1,0 +1,71 @@
+# Configuration Reference
+
+All runtime behavior is controlled via environment variables (see `.env.example` for a copyable local template). Missing `DRY_RUN` always defaults to safe preview mode (`DRY_RUN=true`).
+
+## Core Pipeline
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DRY_RUN` | `true` | `true` previews locally without calling Threads/Instagram publish APIs; `false` publishes live. |
+| `ENABLE_THREADS` | `true` | Enable/disable Threads post generation and publishing. |
+| `ENABLE_INSTAGRAM` | `false` | Enable/disable Instagram carousel/Reel rendering and publishing. |
+| `IG_POST_FORMAT` | `carousel` | `carousel`, `reel`, or `alternate` (UTC `< 12:00` = carousel, UTC `>= 12:00` = 45s Reel). |
+| `MAX_NEWS_AGE_HOURS` | `72` | Story freshness window (`1`–`168`). |
+| `STRICT_SOURCE_MODE` | `true` | `true` preserves publisher wording with zero LLM rewriting; `false` enables Gemini/Groq Creative Director. |
+| `ENABLE_GOOGLE_TRENDS` | `true` | Pull Google Trends RSS (`US`, `IN`) to boost trending tags and hashtags. |
+
+## Meta Credentials & Publishing
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `THREADS_USER_ID` | *(empty)* | Numeric Threads user ID (or `me`). |
+| `THREADS_ACCESS_TOKEN` | *(empty)* | Long-lived Threads OAuth 2.0 user token (60-day TTL). |
+| `THREADS_REPLY_CONTROL` | `everyone` | `everyone`, `accounts_you_follow`, `mentioned_only`, or `followers_only`. |
+| `IG_USER_ID` | *(empty)* | Numeric Instagram Business/Creator Graph user ID. |
+| `IG_ACCESS_TOKEN` | *(empty)* | Long-lived Instagram / Facebook Graph access token. |
+
+## Media Hosting (Instagram)
+
+Instagram's Graph API requires public HTTPS URLs for images and Reel videos. Resolution priority:
+
+1. `IG_IMAGE_URL` / `IG_VIDEO_URL` (+ optional `IG_COVER_URL`) — explicit override URLs
+2. `IMGBB_API_KEY` — uploads carousel JPEGs to ImgBB (24h TTL; Reels require GitHub or `IG_VIDEO_URL`)
+3. `GITHUB_TOKEN` + `GITHUB_REPOSITORY` — pushes JPEGs/MP4s to the orphan `ig-media` branch and serves via `raw.githubusercontent.com`
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `IG_MEDIA_RETENTION_DAYS` | `0` | When `> 0`, deletes `ig-media` assets older than N days after each publish (CI uses `14`). |
+
+## AI Creative Director & Imagery
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | *(empty)* | Gemini API key (sent via `x-goog-api-key` header, never in URLs). |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Preferred Gemini text/JSON model (falls back to `gemini-2.5-flash-lite`). |
+| `GEMINI_IMAGE_MODEL` | `gemini-2.5-flash-image` | Preferred Gemini image model for companion slides/beats. |
+| `GROQ_API_KEY` | *(empty)* | Optional Groq API key (fallback LLM when Gemini is absent/rate-limited). |
+| `GROQ_MODEL` | `llama-3.3-70b-versatile` | Preferred Groq model for AI direction. |
+| `ENABLE_AI_IMAGES` | auto | `true`/`false` to fill slides/beats lacking distinct source photos with relatable AI visuals. |
+| `ENABLE_FREE_FLUX_FALLBACK` | `true` | Allow Pollinations Flux image fallback when Gemini image generation is unavailable. |
+| `POLLINATIONS_API_KEY` | *(empty)* | Optional Pollinations bearer token. |
+
+## Rendering & Audio
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `CARD_RENDERER` | `auto` | `auto` (headless Chrome with Pillow fallback), `html`, or `pillow`. |
+| `CARD_STYLE` | *(empty)* | Force a specific carousel style (`pubity_flash`, `cinema_spotlight`, `verge_magazine`, `cyber_bento`, `swiss_brutalist`, `complex_highlight`, `social_breaking`). |
+| `ALLOW_REMOTE_FONTS` | `true` | `false` disables Google Fonts network stylesheet links (used in offline tests). |
+| `CHROME_BIN` | *(empty)* | Explicit path to Chrome/Chromium binary (auto-detected if omitted). |
+| `FFMPEG_BIN` | *(empty)* | Explicit path to FFmpeg binary (falls back to `imageio-ffmpeg`). |
+| `ENABLE_REEL_TTS` | auto | `true` enables neural voiceover; `false` uses offline silent track with word timing estimation. |
+| `REEL_VOICE_PROVIDER` | `edge` | `edge` (Microsoft Edge neural voices) or `gemini` (Gemini TTS preview). |
+
+## Live Meta Quota & Spacing Guards
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `CHECK_META_LIMITS` | `false` | Enable live Meta `/threads_publishing_limit` & `/content_publishing_limit` checks before posting. |
+| `MIN_POST_INTERVAL_HOURS` | `0` | Minimum hours required since the last published post on each platform (CI schedule uses `6`). |
+| `MAX_THREADS_POSTS_PER_24H` | `meta` | Conservative 24h cap for Threads posts (CI uses `6`). |
+| `MAX_IG_POSTS_PER_24H` | `meta` | Conservative 24h cap for Instagram posts (CI uses `3`). |

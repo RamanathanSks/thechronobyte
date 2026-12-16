@@ -1,29 +1,21 @@
-"""Audio engine for 15-second Instagram Reels: neural TTS + word timestamps + synth BGM + SFX.
-
-100% $0 free and 100% copyright-safe:
-- Voiceover: Microsoft Neural TTS via `edge-tts` (exact millisecond WordBoundary timestamps)
-  or optional Google Gemini Native Audio TTS (`gemini-2.5-flash-preview-tts`).
-- Background Music: Pure-Python procedural stereo synth beds tuned to 5 story genres.
-- Sound Effects: Beat-synced shutter impact, whip whooshes, bass stat drop, UI chime & loop riser.
-- Mastering: FFmpeg sidechain-ducked mix normalized for crystal clarity on mobile phone speakers.
+"""Reel audio: neural voiceover (Edge/Gemini TTS), synthesized BGM/SFX and final mastering.
 """
-
 from __future__ import annotations
 
-from array import array
 import asyncio
 import base64
 import logging
 import math
 import os
-from pathlib import Path
 import random
 import re
 import shutil
 import subprocess
 import time
-from typing import Any
 import wave
+from array import array
+from pathlib import Path
+from typing import Any
 
 import requests
 
@@ -32,12 +24,14 @@ LOGGER = logging.getLogger(__name__)
 SAMPLE_RATE = 48_000
 GEMINI_TTS_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
 
+
 EDGE_VOICES = {
     "energetic_male": "en-US-AndrewMultilingualNeural",
     "crisp_female": "en-US-AvaMultilingualNeural",
     "british_tech": "en-GB-RyanNeural",
     "hype_gaming": "en-US-BrianNeural",
 }
+
 
 GEMINI_VOICES = {
     "energetic_male": "Puck",
@@ -100,7 +94,7 @@ def _estimate_word_timings(text: str, total_duration: float, start_offset: float
     total_w = sum(weights) or 1.0
     cursor = start_offset
     result: list[dict[str, Any]] = []
-    for tok, wt in zip(tokens, weights):
+    for tok, wt in zip(tokens, weights, strict=True):
         dur = usable * (wt / total_w)
         result.append({"start": round(cursor, 3), "end": round(cursor + dur, 3), "word": tok})
         cursor += dur
