@@ -198,10 +198,13 @@ def render_hyperframes_reel(
     env["CHROME_PATH"] = str(chrome_bin)
     env["PUPPETEER_EXECUTABLE_PATH"] = str(chrome_bin)
     env["HYPERFRAMES_TELEMETRY_DISABLED"] = "1"
+    env["PRODUCER_EXPERIMENTAL_FAST_CAPTURE"] = "false"
     if "--max-old-space-size" not in env.get("NODE_OPTIONS", ""):
         prev_opts = env.get("NODE_OPTIONS", "").strip()
         env["NODE_OPTIONS"] = f"{prev_opts} --max-old-space-size=5120".strip()
 
+    is_ci = os.getenv("GITHUB_ACTIONS", "").lower() == "true" or os.getenv("CI", "").lower() == "true"
+    explicit_workers = os.getenv("HYPERFRAMES_WORKERS", "").strip().isdigit()
     hf_cmd = [
         str(node_bin),
         str(hf_cli),
@@ -213,20 +216,23 @@ def render_hyperframes_reel(
         str(REEL_FPS),
         "--quality",
         quality,
-        "--workers",
-        str(workers),
         "--no-browser-gpu",
         "--frames-cache-dir",
         "off",
     ]
+    if is_ci and not explicit_workers:
+        hf_cmd.append("--low-memory-mode")
+    else:
+        hf_cmd.extend(["--workers", str(workers)])
+
     LOGGER.info(
-        "[4/6 Reel] Rendering %.1fs %s Reel via HyperFrames (workers=%d, quality=%s)...",
+        "[4/6 Reel] Rendering %.1fs %s Reel via HyperFrames (workers=%s, quality=%s)...",
         total_dur,
         cinema_style,
-        workers,
+        "low-memory" if (is_ci and not explicit_workers) else workers,
         quality,
     )
-    hf_res = subprocess.run(hf_cmd, env=env, capture_output=True, text=True, timeout=420)
+    hf_res = subprocess.run(hf_cmd, cwd=str(proj_dir), env=env, capture_output=True, text=True, timeout=360)
     if hf_res.returncode != 0 or not raw_video_mp4.is_file():
         tail = (hf_res.stderr or hf_res.stdout or "")[-600:]
         raise RuntimeError(f"HyperFrames render failed (rc={hf_res.returncode}): {tail}")

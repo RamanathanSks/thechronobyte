@@ -17,6 +17,7 @@ GOOGLE_FONTS_LINK = (
     "family=Anton&"
     "family=Instrument+Serif:ital@0;1&"
     "family=JetBrains+Mono:wght@500;700&"
+    "family=Playfair+Display:wght@700;800;900&"
     "family=Plus+Jakarta+Sans:wght@400;500;600;700;800&"
     "family=Space+Grotesk:wght@500;600;700&"
     "family=Syne:wght@700;800&display=swap"

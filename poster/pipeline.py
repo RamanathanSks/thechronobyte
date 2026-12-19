@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import subprocess
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -391,7 +392,7 @@ def _publish_instagram(bundle: StoryBundle, options: RunOptions, check_limits: b
         ig_id = publish_instagram_card(bundle.topic, bundle.ig_caption, source_images=bundle.source_images)
         LOGGER.info("Posted successfully to Instagram (media ID: %s).", ig_id)
         return f"Published (media ID `{ig_id}`)", True
-    except (requests.RequestException, ValueError, RuntimeError) as error:
+    except (requests.RequestException, ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
         detail = format_runtime_error(error)
         LOGGER.error("Instagram publish failed: %s", detail)
         return f"Failed ({detail})", False

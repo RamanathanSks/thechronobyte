@@ -31,7 +31,7 @@ concurrency:
 jobs:
   daily-post:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -42,11 +42,13 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+          cache: 'pip'
 
       - name: Install dependencies
-        run: python -m pip install --disable-pip-version-check --no-cache-dir -r requirements.txt
+        run: python -m pip install --disable-pip-version-check --retries 5 --timeout 30 -r requirements.txt
 
       - name: Set up Node.js for HyperFrames Reels
+        continue-on-error: true
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -54,9 +56,14 @@ jobs:
           cache-dependency-path: 'hyperframes_studio/package-lock.json'
 
       - name: Install HyperFrames studio dependencies
+        continue-on-error: true
         run: |
-          npm ci --prefix hyperframes_studio
-          npx --prefix hyperframes_studio hyperframes telemetry disable || true
+          if command -v npm >/dev/null 2>&1; then
+            npm ci --prefix hyperframes_studio --no-audit --no-fund || npm install --prefix hyperframes_studio --no-audit --no-fund
+            npx --prefix hyperframes_studio hyperframes telemetry disable || true
+          else
+            echo "::warning::Node/npm unavailable; Reels will automatically use the built-in FFmpeg engine."
+          fi
 
       - name: Run offline tests
         env:
@@ -76,6 +83,7 @@ jobs:
           echo "Event: ${{ github.event_name }} | Ref: ${{ github.ref_name }} | SHA: ${{ github.sha }}"
           echo "Variables: ENABLE_THREADS_POSTING=${{ vars.ENABLE_THREADS_POSTING || '<unset>' }}, ENABLE_INSTAGRAM_POSTING=${{ vars.ENABLE_INSTAGRAM_POSTING || '<unset>' }}"
           echo "Resolved mode: DRY_RUN=${DRY_RUN}, ENABLE_THREADS=${ENABLE_THREADS}, ENABLE_INSTAGRAM=${ENABLE_INSTAGRAM}, IG_POST_FORMAT=${IG_POST_FORMAT}"
+          echo "Runtime bins: node=$(command -v node || echo none) | chrome=$(command -v google-chrome || command -v chromium || echo none) | ffmpeg=$(command -v ffmpeg || echo none) | ffprobe=$(command -v ffprobe || echo none)"
 
       - name: Generate or post today's news
         env:
@@ -84,7 +92,7 @@ jobs:
           MAX_NEWS_AGE_HOURS: '72'
           STRICT_SOURCE_MODE: 'false' # Gemini AI Creative Director crafts fresh per-post layouts & human copy grounded in verified facts.
           CARD_RENDERER: 'auto'       # Uses pre-installed headless Chrome for bespoke HTML5/CSS3 viral IG carousels & Reel HUDs.
-          REEL_ENGINE: 'auto'         # Uses HyperFrames + GSAP lip-synced character studio for Reels (automatic FFmpeg fallback).
+          REEL_ENGINE: 'auto'         # Uses HyperFrames + GSAP 5-world motion-graphics studio for Reels (automatic FFmpeg fallback).
           NODE_OPTIONS: '--max-old-space-size=5120'
           ENABLE_AI_IMAGES: 'true'    # Fills slides/beats lacking distinct source photos with 100% story-relatable AI visuals (0 duplicate images).
           # Morning (03:17 UTC) = Carousel, Evening (15:17 UTC) = 45s AI Reel (manual dispatch can override).

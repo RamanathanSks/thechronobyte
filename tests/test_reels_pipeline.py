@@ -653,6 +653,33 @@ class ReelsPipelineTests(unittest.TestCase):
             self.assertEqual(fb_meta["engine"], "ffmpeg")
             self.assertTrue(fb_mp4.is_file())
 
+    def test_daily_workflow_is_valid_and_failure_proof(self):
+        wf_path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "daily_post.yml"
+        raw = wf_path.read_text(encoding="utf-8")
+        # First line must start cleanly with `name:` (prevents GitHub startup_failure typos).
+        self.assertTrue(raw.lstrip().startswith("name:"))
+        self.assertNotIn("\t", raw)
+        self.assertIn("timeout-minutes: 20", raw)
+        self.assertIn("continue-on-error: true", raw)
+        self.assertIn("npm ci --prefix hyperframes_studio", raw)
+        self.assertIn("|| npm install --prefix hyperframes_studio", raw)
+        self.assertIn("REEL_ENGINE: 'ffmpeg'", raw)
+        self.assertIn("REEL_ENGINE: 'auto'", raw)
+        self.assertIn("--retries 5", raw)
+        try:
+            import yaml
+
+            parsed = yaml.safe_load(raw)
+            self.assertIsInstance(parsed, dict)
+            self.assertIn("jobs", parsed)
+            steps = parsed["jobs"]["daily-post"]["steps"]
+            node_steps = [s for s in steps if "Node.js" in str(s.get("name")) or "HyperFrames" in str(s.get("name"))]
+            self.assertEqual(len(node_steps), 2)
+            for st in node_steps:
+                self.assertTrue(st.get("continue-on-error"), f"Step {st.get('name')} must have continue-on-error: true")
+        except ImportError:
+            pass
+
 
 if __name__ == "__main__":
     unittest.main()
