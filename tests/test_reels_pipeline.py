@@ -19,7 +19,7 @@ from poster.content import reel_script, storyboard
 from poster.publish import instagram as ig_pub
 from poster.publish import media_host, meta
 from poster.render.reel import audio as reel_audio
-from poster.render.reel import device_mockups, hyperframes_builder, hyperframes_engine
+from poster.render.reel import captions_kinetic, device_mockups, hyperframes_builder, hyperframes_engine
 from poster.render.reel import hud as reel_hud
 from poster.render.reel import renderer as reel_renderer
 from poster.utils import text as text_utils
@@ -453,12 +453,18 @@ class ReelsPipelineTests(unittest.TestCase):
         self.assertIn("ios-island", ip)
         self.assertIn("ip-chassis", ip)
 
-        # Mobile story -> mobile_spotlight_3d; rumor/settlement -> editorial or benchmark; GPU/faster -> benchmark or spatial
-        mobile_t = {**_make_sample_topic(), "topic_tag": "Mobile Phones", "text": "Apple iPhone 18 Pro adds on-device AI chip", "summary": "New smartphone silicon."}
-        self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {}), "mobile_spotlight_3d")
+        # Domain-matched selection across all 5 genuinely distinct worlds
+        gaming_t = {**_make_sample_topic(), "source": "Polygon", "topic_tag": "XBOX", "text": "Halo movie and Warcraft show confirmed by Xbox"}
+        self.assertEqual(hyperframes_builder.pick_cinema_style(gaming_t, {}), "cinema_trailer_3d")
 
         rumor_t = _make_sample_topic(is_rumor=True)
-        self.assertIn(hyperframes_builder.pick_cinema_style(rumor_t, {}), ("editorial_cinema_zoom", "speed_benchmark_film"))
+        self.assertEqual(hyperframes_builder.pick_cinema_style(rumor_t, {}), "paper_docu_vox")
+
+        hw_t = {**_make_sample_topic(), "source": "XDA", "topic_tag": "Hardware", "text": "4 old CPUs that still hold up in 2026 benchmarks", "summary": "Ryzen and Intel chips."}
+        self.assertEqual(hyperframes_builder.pick_cinema_style(hw_t, {}), "neon_hud_hardware")
+
+        mobile_t = {**_make_sample_topic(), "source": "MacRumors", "topic_tag": "Mobile Phones", "text": "Apple iPhone 18 Pro adds on-device AI chip", "summary": "New smartphone silicon."}
+        self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {}), "kinetic_phone_glow")
 
         # Explicit cinema_style override always wins
         for st in hyperframes_builder.CINEMA_STYLES:
@@ -476,7 +482,7 @@ class ReelsPipelineTests(unittest.TestCase):
             {"word": "switch", "start": 2.90, "end": 3.30},
             {"word": "off", "start": 3.35, "end": 3.60},
         ]
-        phrases = hyperframes_builder._group_kinetic_caption_phrases(
+        phrases = captions_kinetic.group_kinetic_phrases(
             words, 5.0, beat_windows=[(0.0, 2.0), (2.0, 5.0)]
         )
         self.assertGreaterEqual(len(phrases), 3)
@@ -542,8 +548,14 @@ class ReelsPipelineTests(unittest.TestCase):
                 self.assertNotIn("textContent:", html_txt)
                 self.assertNotIn("<script>alert(1)</script>", html_txt)
                 self.assertNotIn("@<xss>", html_txt)
-                if st in {"keynote_3d_device", "mobile_spotlight_3d", "speed_benchmark_film", "spatial_orbit_3d"}:
+                if st in {"apple_keynote_3d", "kinetic_phone_glow"}:
                     self.assertIn("fig-handle", html_txt)
+                elif st == "paper_docu_vox":
+                    self.assertIn("px-world", html_txt)
+                elif st == "neon_hud_hardware":
+                    self.assertIn("nh-gauge-svg", html_txt)
+                elif st == "cinema_trailer_3d":
+                    self.assertIn("ct-diag-top", html_txt)
 
     def test_hyperframes_engine_mocked_render_and_auto_fallback(self):
         topic = _make_sample_topic()
