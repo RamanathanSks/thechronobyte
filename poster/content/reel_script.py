@@ -58,6 +58,40 @@ BEAT_KINDS = (
     "interactive",
 )
 
+HOST_EMOTIONS = (
+    "excited",
+    "explaining",
+    "pointing",
+    "amazed",
+    "skeptical",
+    "asking",
+)
+
+VISUAL_SCENE_TYPES = (
+    "media_spotlight",
+    "ui_simulation",
+    "animated_bar_chart",
+    "animated_flowchart",
+    "stat_odometer",
+    "timeline_shift",
+    "versus_duel",
+    "interactive_closer",
+)
+
+_DEFAULT_EMOTION_BY_KIND = {
+    "hook": "excited",
+    "setup": "explaining",
+    "deep_dive": "pointing",
+    "numbers": "amazed",
+    "catch": "skeptical",
+    "interactive": "asking",
+}
+
+_UI_STORY_RE = re.compile(
+    r"\b(app|toggle|switch\s+off|feature|search|setting|ui|interface|ios|android|update|beta|mode|dashboard|workspace|browser|chat|prompt|audio\s+overview|notification)\b",
+    re.I,
+)
+
 
 _REEL_VOTE_PRESETS = {
     "rumor": ("BUYING IT 🔥", "PURE HYPE 💀", "REAL OR FAKE? COMMENT BELOW"),
@@ -219,6 +253,172 @@ def _pick_voice_vibe(topic: dict, seed: int) -> str:
     return VOICE_VIBES[seed % len(VOICE_VIBES)]
 
 
+def _extract_numeric_value(stat_text: str) -> float | None:
+    """Parse a clean numeric magnitude from strings like '$1B', '$400 million', '8 kHz', '250M'."""
+    s = str(stat_text or "").strip().lower()
+    m = re.search(r"(\d+(?:[.,]\d+)?)", s)
+    if not m:
+        return None
+    try:
+        val = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    if "trillion" in s:
+        val *= 1_000_000_000_000
+    elif "billion" in s or re.search(r"\d\s*b\b", s):
+        val *= 1_000_000_000
+    elif "million" in s or re.search(r"\d\s*m\b", s):
+        val *= 1_000_000
+    elif "khz" in s:
+        val *= 1_000
+    elif "mhz" in s:
+        val *= 1_000_000
+    elif "ghz" in s:
+        val *= 1_000_000_000
+    return val
+
+
+def _extract_comparison_bars(facts: list[str], primary_stat: str, raw_tag: str) -> list[dict[str, Any]] | None:
+    """Detect two real comparable stats in the article (e.g., $400M vs $1B) to drive an animated bar chart."""
+    hits: list[tuple[str, float, str]] = []
+    seen_vals: set[str] = set()
+    for f in facts:
+        for m in STAT_RE.finditer(f):
+            tok = " ".join(m.group(0).split())
+            if len(tok) > 14 or tok.lower() in seen_vals:
+                continue
+            mag = _extract_numeric_value(tok)
+            if mag is None or mag <= 0:
+                continue
+            # Grab a crisp nearby entity/label from the sentence.
+            ent = HIGHLIGHT_ENTITY_RE.search(f)
+            label = ent.group(0).strip() if ent else ("PRIOR" if hits else raw_tag.title()[:14])
+            seen_vals.add(tok.lower())
+            hits.append((tok, mag, label[:16]))
+            if len(hits) >= 2:
+                break
+        if len(hits) >= 2:
+            break
+    if len(hits) < 2:
+        return None
+    # Only compare when both values are on a sensible visual scale (within 100x of each other) and share unit vibe.
+    (t1, m1, l1), (t2, m2, l2) = hits[0], hits[1]
+    u1_money = any(c in t1 for c in ("$", "€", "£", "₹", "usd"))
+    u2_money = any(c in t2 for c in ("$", "€", "£", "₹", "usd"))
+    if u1_money != u2_money:
+        return None
+    ratio = max(m1, m2) / max(1e-9, min(m1, m2))
+    if ratio > 50.0:
+        return None
+    if l1.lower() == l2.lower():
+        l1, l2 = "NEW", "PRIOR"
+    peak = max(m1, m2)
+    return [
+        {"label": l2.upper()[:16], "display": t2, "pct": max(18, int(round((m2 / peak) * 100))), "highlight": m2 >= m1},
+        {"label": l1.upper()[:16], "display": t1, "pct": max(18, int(round((m1 / peak) * 100))), "highlight": m1 >= m2},
+    ]
+
+
+def _build_local_visual_scenes(
+    topic: dict,
+    *,
+    facts: list[str],
+    headline_clean: str,
+    banner: str,
+    f_setup: str,
+    f_d1: str,
+    f_d2: str,
+    f_d3: str,
+    f_catch: str,
+    stat_val: str,
+    stat_sentence: str,
+    raw_tag: str,
+    is_rumor: bool,
+    b6_interactive: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Build 6 deterministic, high-impact animated visual scene specs for HyperFrames."""
+    combined = f"{headline_clean} {f_setup}"
+    use_ui = bool(_UI_STORY_RE.search(combined))
+
+    # Beat 1: Media Spotlight
+    s1 = {
+        "type": "media_spotlight",
+        "headline": banner,
+        "badge": "UNCONFIRMED LEAK" if is_rumor else f"LIVE · {raw_tag[:16]}",
+        "callout": _clip_phrase(f_setup, 62),
+    }
+
+    # Beat 2: Animated UI Simulation (software/AI/app stories) OR Timeline Shift (hardware/industry stories)
+    if use_ui:
+        action_off = bool(re.search(r"\b(switch\s+off|turn\s+off|disable|opt\s+out|block|remove)\b", combined, re.I))
+        s2 = {
+            "type": "ui_simulation",
+            "app_title": f"{raw_tag.title()[:18]} Controls",
+            "toggle_label": _clip_phrase(headline_clean, 44),
+            "toggle_on": not action_off,
+            "status_before": "AUTO ENABLED" if action_off else "PREVIOUS",
+            "status_after": "USER OFF SWITCH" if action_off else "NEWLY LIVE",
+            "summary": _clip_phrase(f_setup, 88),
+        }
+    else:
+        s2 = {
+            "type": "timeline_shift",
+            "before_label": "BEFORE",
+            "before_text": _clip_phrase(f_d2 if f_d2 != f_setup else f"Earlier expectations around {raw_tag.title()}.", 72),
+            "now_label": "RIGHT NOW",
+            "now_text": _clip_phrase(f_setup, 78),
+        }
+
+    # Beat 3: Self-Drawing 3-Node Animated Flowchart
+    s3 = {
+        "type": "animated_flowchart",
+        "title": "HOW IT WORKS",
+        "steps": [
+            {"num": "01", "label": _clip_phrase(f_d1, 56)},
+            {"num": "02", "label": _clip_phrase(f_d2, 56)},
+            {"num": "03", "label": _clip_phrase(f_d3, 56)},
+        ],
+    }
+
+    # Beat 4: Animated Comparison Bar Chart (when 2 real stats exist) OR Kinetic Stat Odometer
+    bars = _extract_comparison_bars(facts, stat_val, raw_tag)
+    if bars:
+        s4 = {
+            "type": "animated_bar_chart",
+            "title": "SCALE COMPARISON",
+            "bars": bars,
+            "footnote": _clip_phrase(stat_sentence or f_d2, 78),
+        }
+    else:
+        s4 = {
+            "type": "stat_odometer",
+            "stat": stat_val or "MAJOR SHIFT",
+            "label": raw_tag[:22] if stat_val else "THE BIG TAKEAWAY",
+            "sub_fact": _clip_phrase(stat_sentence or f_d2, 86),
+        }
+
+    # Beat 5: Animated Versus Duel (Upside vs Catch / Rumor Caution)
+    s5 = {
+        "type": "versus_duel",
+        "left_label": "THE UPSIDE",
+        "left_text": _clip_phrase(f_setup, 74),
+        "right_label": "RUMOR CAUTION" if is_rumor else "THE CATCH",
+        "right_text": _clip_phrase(f_catch, 74),
+    }
+
+    # Beat 6: Interactive Closer
+    s6 = {
+        "type": "interactive_closer",
+        "mode": b6_interactive.get("mode", "vote"),
+        "prompt_line": b6_interactive.get("prompt_line", "DROP YOUR VOTE"),
+        "option_a": b6_interactive.get("option_a", "BIG WIN 🔥"),
+        "option_b": b6_interactive.get("option_b", "EASY SKIP 💀"),
+        "pause_title": b6_interactive.get("pause_title", "⏸ PAUSE FOR FULL BRIEF"),
+        "specs": b6_interactive.get("specs", []),
+    }
+    return [s1, s2, s3, s4, s5, s6]
+
+
 def build_local_reel_script(topic: dict) -> dict[str, Any]:
     """Build a calm, engaging ~45-second (6-beat, ~96-114 word) conversational explainer locally."""
     seed = story_seed(topic)
@@ -348,51 +548,80 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "image_prompt": build_relatable_image_prompt(topic, f"{headline_clean} community debate", 5),
         }
 
+    visual_scenes = _build_local_visual_scenes(
+        topic,
+        facts=facts,
+        headline_clean=headline_clean,
+        banner=banner,
+        f_setup=f_setup,
+        f_d1=f_d1,
+        f_d2=f_d2,
+        f_d3=f_d3,
+        f_catch=f_catch,
+        stat_val=stat_val,
+        stat_sentence=stat_sentence,
+        raw_tag=raw_tag,
+        is_rumor=is_rumor,
+        b6_interactive=b6_interactive,
+    )
+
     beats = [
         {
             "kind": "hook",
+            "emotion": "excited",
             "kicker": kicker,
             "banner": banner,
             "spoken": b1_spoken,
+            "visual_scene": visual_scenes[0],
             "image_prompt": build_relatable_image_prompt(topic, headline_clean, 0),
         },
         {
             "kind": "setup",
+            "emotion": "explaining",
             "kicker": "THE LEAK" if is_rumor else "WHAT HAPPENED",
             "chip_label": "UNCONFIRMED REPORT" if is_rumor else "THE BREAKDOWN",
             "chip_text": _clip_phrase(f_setup, 90),
             "spoken": b2_spoken,
+            "visual_scene": visual_scenes[1],
             "image_prompt": build_relatable_image_prompt(topic, f_setup, 1),
         },
         {
             "kind": "deep_dive",
+            "emotion": "pointing",
             "kicker": "KEY DETAILS",
             "title": "HOW IT BREAKS DOWN",
             "bullets": bullets,
             "spoken": b3_spoken,
+            "visual_scene": visual_scenes[2],
             "image_prompt": build_relatable_image_prompt(topic, f_d1, 2),
         },
         {
             "kind": "numbers",
+            "emotion": "amazed",
             "kicker": "BY THE NUMBERS" if stat_val else "KEY MILESTONE",
             "stat": stat_val or "MAJOR SHIFT",
             "stat_label": raw_tag[:22] if stat_val else "THE BIG TAKEAWAY",
             "sub_fact": _clip_phrase(stat_sentence or f_d2, 90),
             "spoken": b4_spoken,
+            "visual_scene": visual_scenes[3],
             "image_prompt": build_relatable_image_prompt(topic, stat_sentence or f_d2, 3),
         },
         {
             "kind": "catch",
+            "emotion": "skeptical",
             "kicker": "REALITY CHECK",
             "left_label": "THE UPSIDE",
             "left_text": _clip_phrase(f_setup, 76),
             "right_label": "THE CATCH" if not is_rumor else "RUMOR CAUTION",
             "right_text": _clip_phrase(f_catch, 76),
             "spoken": b5_spoken,
+            "visual_scene": visual_scenes[4],
             "image_prompt": build_relatable_image_prompt(topic, f_catch, 4),
         },
         {
             "kind": "interactive",
+            "emotion": "asking",
+            "visual_scene": visual_scenes[5],
             **b6_interactive,
         },
     ]
@@ -430,7 +659,11 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         "   - editorial_mag (The Verge serif magazine)\n"
         "   - swiss_brutalist (bold solid color-block poster, 0px corners)\n"
         "   - cinema_spotlight (minimalist floating broadcast overlays)\n"
-        "4. COMPLETE ON-SCREEN CONTEXT: Visual card lines MUST be complete, scannable phrases (NO mid-sentence '...' chops!).\n"
+        "4. VISUALIZED CONTEXT & CHARACTER EMOTIONS: An animated talking host character stands on screen reacting to each beat.\n"
+        "   Assign each beat an 'emotion' (excited|explaining|pointing|amazed|skeptical|asking) and optional structured 'visual_scene' data:\n"
+        "   - Beat 2 can include visual_scene={type:'ui_simulation', app_title, toggle_label, toggle_on, status_before, status_after, summary} OR {type:'timeline_shift', before_label, before_text, now_label, now_text}\n"
+        "   - Beat 4 can include visual_scene={type:'animated_bar_chart', title, bars:[{label, display, pct (20-100), highlight}], footnote} whenever the article compares two real numbers!\n"
+        "   Visual card lines MUST be complete, scannable phrases (NO mid-sentence '...' chops!).\n"
         "5. 100% FACTUAL GROUNDING: Every number, date, product name, and claim MUST come from the supplied article. "
         "If IS_RUMOR is true, clearly flag 'RUMOR'/'LEAK' in Beat 1's kicker & spoken hook, and remind viewers it is unconfirmed in Beat 5.\n"
         "6. ZERO DUPLICATE VISUALS: All 6 beats MUST include distinct, story-relatable 'image_prompt' values showing DIFFERENT scenes/angles "
@@ -466,6 +699,63 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
     return system_prompt, user_prompt
 
 
+def _sanitize_visual_scene(raw_scene: Any, fallback_scene: dict[str, Any]) -> dict[str, Any]:
+    """Validate optional AI-directed animated visual scene payload against safe bounds."""
+    if not isinstance(raw_scene, dict):
+        return dict(fallback_scene)
+    stype = str(raw_scene.get("type") or "").strip().lower()
+    if stype not in VISUAL_SCENE_TYPES:
+        return dict(fallback_scene)
+
+    if stype == "ui_simulation":
+        app_title = clean_line(raw_scene.get("app_title") or "Controls")[:24]
+        toggle_label = _clip_phrase(raw_scene.get("toggle_label") or "", 46)
+        summary = _clip_phrase(raw_scene.get("summary") or "", 92)
+        if toggle_label and not URL_RE.search(toggle_label) and not URL_RE.search(summary):
+            return {
+                "type": "ui_simulation",
+                "app_title": app_title,
+                "toggle_label": toggle_label,
+                "toggle_on": bool(raw_scene.get("toggle_on", True)),
+                "status_before": clean_line(raw_scene.get("status_before") or "BEFORE").upper()[:18],
+                "status_after": clean_line(raw_scene.get("status_after") or "UPDATED").upper()[:18],
+                "summary": summary or fallback_scene.get("summary", ""),
+            }
+    elif stype == "timeline_shift":
+        bt = _clip_phrase(raw_scene.get("before_text") or "", 76)
+        nt = _clip_phrase(raw_scene.get("now_text") or "", 78)
+        if bt and nt and not URL_RE.search(bt) and not URL_RE.search(nt):
+            return {
+                "type": "timeline_shift",
+                "before_label": clean_line(raw_scene.get("before_label") or "BEFORE").upper()[:16],
+                "before_text": bt,
+                "now_label": clean_line(raw_scene.get("now_label") or "RIGHT NOW").upper()[:16],
+                "now_text": nt,
+            }
+    elif stype == "animated_bar_chart":
+        raw_bars = raw_scene.get("bars") if isinstance(raw_scene.get("bars"), list) else []
+        clean_bars: list[dict[str, Any]] = []
+        for b in raw_bars[:3]:
+            if not isinstance(b, dict):
+                continue
+            lbl = clean_line(b.get("label") or "").upper()[:16]
+            disp = clean_line(b.get("display") or "")[:14]
+            try:
+                pct = max(15, min(100, int(float(b.get("pct") or 50))))
+            except (TypeError, ValueError):
+                pct = 50
+            if lbl and disp and not URL_RE.search(lbl):
+                clean_bars.append({"label": lbl, "display": disp, "pct": pct, "highlight": bool(b.get("highlight"))})
+        if len(clean_bars) >= 2:
+            return {
+                "type": "animated_bar_chart",
+                "title": clean_line(raw_scene.get("title") or "BY THE NUMBERS").upper()[:24],
+                "bars": clean_bars,
+                "footnote": _clip_phrase(raw_scene.get("footnote") or "", 84),
+            }
+    return dict(fallback_scene)
+
+
 def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, Any]) -> dict[str, Any]:
     is_rumor = bool(topic.get("is_rumor"))
     template = str(raw.get("template") or "").strip().lower()
@@ -497,6 +787,10 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
         kicker = clean_line(item.get("kicker") or fb.get("kicker") or "TECH").upper()[:24]
         if contains_banned_cliche(kicker):
             kicker = str(fb.get("kicker") or "TECH")
+        emotion = str(item.get("emotion") or fb.get("emotion") or _DEFAULT_EMOTION_BY_KIND.get(kind, "explaining")).strip().lower()
+        if emotion not in HOST_EMOTIONS:
+            emotion = _DEFAULT_EMOTION_BY_KIND.get(kind, "explaining")
+        fb_scene = fb.get("visual_scene") if isinstance(fb.get("visual_scene"), dict) else {}
 
         if kind == "hook":
             if is_rumor and not any(w in kicker for w in ("RUMOR", "LEAK", "UNCONFIRMED")):
@@ -506,20 +800,35 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             banner = _clip_phrase(item.get("banner") or fb["banner"], 72)
             if "==" not in banner:
                 banner = auto_highlight_headline(banner)
+            scene = {
+                **fb_scene,
+                "type": "media_spotlight",
+                "headline": banner,
+            }
             normalized.append({
                 "kind": "hook",
+                "emotion": emotion,
                 "kicker": kicker,
                 "banner": banner,
                 "spoken": spoken,
+                "visual_scene": scene,
                 "image_prompt": img_prompt,
             })
         elif kind == "setup":
+            chip_txt = _clip_phrase(item.get("chip_text") or fb["chip_text"], 96)
+            scene = _sanitize_visual_scene(item.get("visual_scene"), fb_scene)
+            if scene.get("type") == "ui_simulation" and not item.get("visual_scene"):
+                scene["summary"] = chip_txt
+            elif scene.get("type") == "timeline_shift" and not item.get("visual_scene"):
+                scene["now_text"] = chip_txt
             normalized.append({
                 "kind": "setup",
+                "emotion": emotion,
                 "kicker": kicker,
                 "chip_label": clean_line(item.get("chip_label") or fb["chip_label"]).upper()[:22],
-                "chip_text": _clip_phrase(item.get("chip_text") or fb["chip_text"], 96),
+                "chip_text": chip_txt,
                 "spoken": spoken,
+                "visual_scene": scene,
                 "image_prompt": img_prompt,
             })
         elif kind == "deep_dive":
@@ -531,35 +840,64 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             ]
             if len(clean_bullets) < 2:
                 clean_bullets = list(fb["bullets"])
+            dd_title = clean_line(item.get("title") or fb["title"]).upper()[:28]
+            scene = {
+                "type": "animated_flowchart",
+                "title": dd_title,
+                "steps": [{"num": f"0{si}", "label": b} for si, b in enumerate(clean_bullets[:3], start=1)],
+            }
             normalized.append({
                 "kind": "deep_dive",
+                "emotion": emotion,
                 "kicker": kicker,
-                "title": clean_line(item.get("title") or fb["title"]).upper()[:28],
+                "title": dd_title,
                 "bullets": clean_bullets,
                 "spoken": spoken,
+                "visual_scene": scene,
                 "image_prompt": img_prompt,
             })
         elif kind == "numbers":
+            stat_s = clean_line(item.get("stat") or fb["stat"])[:16]
+            stat_l = clean_line(item.get("stat_label") or fb["stat_label"]).upper()[:26]
+            sub_f = _clip_phrase(item.get("sub_fact") or fb["sub_fact"], 94)
+            scene = _sanitize_visual_scene(item.get("visual_scene"), fb_scene)
+            if scene.get("type") == "stat_odometer":
+                scene = {"type": "stat_odometer", "stat": stat_s, "label": stat_l, "sub_fact": sub_f}
             normalized.append({
                 "kind": "numbers",
+                "emotion": emotion,
                 "kicker": kicker,
-                "stat": clean_line(item.get("stat") or fb["stat"])[:16],
-                "stat_label": clean_line(item.get("stat_label") or fb["stat_label"]).upper()[:26],
-                "sub_fact": _clip_phrase(item.get("sub_fact") or fb["sub_fact"], 94),
+                "stat": stat_s,
+                "stat_label": stat_l,
+                "sub_fact": sub_f,
                 "spoken": spoken,
+                "visual_scene": scene,
                 "image_prompt": img_prompt,
             })
         elif kind == "catch":
             if is_rumor and not any(w in spoken.lower() for w in ("rumor", "rumour", "leak", "unconfirmed", "official")):
                 spoken = f"Remember, this is still an unconfirmed rumor. {spoken}"
+            ll = clean_line(item.get("left_label") or fb["left_label"]).upper()[:20]
+            lt = _clip_phrase(item.get("left_text") or fb["left_text"], 80)
+            rl = clean_line(item.get("right_label") or fb["right_label"]).upper()[:20]
+            rt = _clip_phrase(item.get("right_text") or fb["right_text"], 80)
+            scene = {
+                "type": "versus_duel",
+                "left_label": ll,
+                "left_text": lt,
+                "right_label": rl,
+                "right_text": rt,
+            }
             normalized.append({
                 "kind": "catch",
+                "emotion": emotion,
                 "kicker": kicker,
-                "left_label": clean_line(item.get("left_label") or fb["left_label"]).upper()[:20],
-                "left_text": _clip_phrase(item.get("left_text") or fb["left_text"], 80),
-                "right_label": clean_line(item.get("right_label") or fb["right_label"]).upper()[:20],
-                "right_text": _clip_phrase(item.get("right_text") or fb["right_text"], 80),
+                "left_label": ll,
+                "left_text": lt,
+                "right_label": rl,
+                "right_text": rt,
                 "spoken": spoken,
+                "visual_scene": scene,
                 "image_prompt": img_prompt,
             })
         else:
@@ -574,22 +912,41 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                     if isinstance(s, dict) and s.get("k") and s.get("v")
                 ]
                 if len(clean_specs) >= 2:
+                    p_title = clean_line(item.get("pause_title") or "⏸ PAUSE FOR FULL BRIEF").upper()[:28]
                     normalized.append({
                         "kind": "interactive",
+                        "emotion": emotion,
                         "mode": "pause_specs",
-                        "pause_title": clean_line(item.get("pause_title") or "⏸ PAUSE FOR FULL BRIEF").upper()[:28],
+                        "pause_title": p_title,
                         "specs": clean_specs,
                         "spoken": spoken,
+                        "visual_scene": {
+                            "type": "interactive_closer",
+                            "mode": "pause_specs",
+                            "pause_title": p_title,
+                            "specs": clean_specs,
+                        },
                         "image_prompt": img_prompt,
                     })
                     continue
+            pl = clean_line(item.get("prompt_line") or fb.get("prompt_line") or "DROP YOUR VOTE").upper()[:32]
+            oa = clean_line(item.get("option_a") or fb.get("option_a") or "COP 🔥")[:20]
+            ob = clean_line(item.get("option_b") or fb.get("option_b") or "SKIP 💀")[:20]
             normalized.append({
                 "kind": "interactive",
+                "emotion": emotion,
                 "mode": "vote",
-                "prompt_line": clean_line(item.get("prompt_line") or fb.get("prompt_line") or "DROP YOUR VOTE").upper()[:32],
-                "option_a": clean_line(item.get("option_a") or fb.get("option_a") or "COP 🔥")[:20],
-                "option_b": clean_line(item.get("option_b") or fb.get("option_b") or "SKIP 💀")[:20],
+                "prompt_line": pl,
+                "option_a": oa,
+                "option_b": ob,
                 "spoken": spoken,
+                "visual_scene": {
+                    "type": "interactive_closer",
+                    "mode": "vote",
+                    "prompt_line": pl,
+                    "option_a": oa,
+                    "option_b": ob,
+                },
                 "image_prompt": img_prompt,
             })
 

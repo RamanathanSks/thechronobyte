@@ -34,6 +34,10 @@ from poster.render.reel.hud import (
     render_pillow_fallback_hud_png,
     render_transparent_hud_png,
 )
+from poster.render.reel.hyperframes_engine import (
+    is_hyperframes_available,
+    render_hyperframes_reel,
+)
 from poster.utils.seeds import story_seed
 
 LOGGER = logging.getLogger(__name__)
@@ -473,6 +477,43 @@ def render_news_reel(
             has_voice=(audio_info["provider"] != "offline_silent"),
         )
 
+        # 2.5) Route to HyperFrames animated character + GSAP visual explainer engine when enabled & available!
+        engine_pref = os.getenv("REEL_ENGINE", "auto").strip().lower() or "auto"
+        card_renderer_pref = os.getenv("CARD_RENDERER", "auto").strip().lower()
+        remote_fonts_flag = (
+            bool(allow_remote_fonts)
+            if allow_remote_fonts is not None
+            else os.getenv("ALLOW_REMOTE_FONTS", "true").strip().lower() not in {"false", "0", "no"}
+        )
+        should_try_hf = (
+            engine_pref == "hyperframes"
+            or (engine_pref == "auto" and card_renderer_pref != "pillow" and is_hyperframes_available())
+        )
+        if should_try_hf:
+            try:
+                return render_hyperframes_reel(
+                    topic,
+                    out_path,
+                    cover_path,
+                    script=script,
+                    palette=palette,
+                    unique_slots=unique_slots,
+                    audio_info=audio_info,
+                    master_wav=master_wav,
+                    ffmpeg_bin=ffmpeg_bin,
+                    work_dir=work_dir,
+                    handle=handle,
+                    allow_remote_fonts=remote_fonts_flag,
+                )
+            except Exception as error:
+                if engine_pref == "hyperframes":
+                    raise
+                LOGGER.warning(
+                    "[Reel Visual] HyperFrames render failed (%s: %s); falling back to FFmpeg HUD engine.",
+                    type(error).__name__,
+                    error,
+                )
+
         # 3) Save strictly distinct 9:16 middle-stage backgrounds & track framed-media beats.
         bg_paths: list[Path] = []
         framed_flags: list[bool] = []
@@ -648,6 +689,7 @@ def render_news_reel(
         "duration": total_dur,
         "size_bytes": out_path.stat().st_size,
         "template": template,
+        "engine": "ffmpeg",
         "voice_provider": audio_info["provider"],
         "audio_mood": script.get("audio_mood"),
         "beat_windows": beat_windows,

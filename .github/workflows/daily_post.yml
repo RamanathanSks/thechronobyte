@@ -31,7 +31,7 @@ concurrency:
 jobs:
   daily-post:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -46,11 +46,24 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check --no-cache-dir -r requirements.txt
 
+      - name: Set up Node.js for HyperFrames Reels
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'hyperframes_studio/package-lock.json'
+
+      - name: Install HyperFrames studio dependencies
+        run: |
+          npm ci --prefix hyperframes_studio
+          npx --prefix hyperframes_studio hyperframes telemetry disable || true
+
       - name: Run offline tests
         env:
           ALLOW_REMOTE_FONTS: 'false'
           ENABLE_AI_IMAGES: 'false'
           IG_POST_FORMAT: 'carousel'
+          REEL_ENGINE: 'ffmpeg'
         run: python -m unittest discover -s tests -v
 
       - name: Log workflow run context
@@ -71,6 +84,8 @@ jobs:
           MAX_NEWS_AGE_HOURS: '72'
           STRICT_SOURCE_MODE: 'false' # Gemini AI Creative Director crafts fresh per-post layouts & human copy grounded in verified facts.
           CARD_RENDERER: 'auto'       # Uses pre-installed headless Chrome for bespoke HTML5/CSS3 viral IG carousels & Reel HUDs.
+          REEL_ENGINE: 'auto'         # Uses HyperFrames + GSAP lip-synced character studio for Reels (automatic FFmpeg fallback).
+          NODE_OPTIONS: '--max-old-space-size=5120'
           ENABLE_AI_IMAGES: 'true'    # Fills slides/beats lacking distinct source photos with 100% story-relatable AI visuals (0 duplicate images).
           # Morning (03:17 UTC) = Carousel, Evening (15:17 UTC) = 45s AI Reel (manual dispatch can override).
           IG_POST_FORMAT: ${{ github.event_name == 'workflow_dispatch' && inputs.ig_format != 'auto' && inputs.ig_format || 'alternate' }}
