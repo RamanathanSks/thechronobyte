@@ -19,7 +19,7 @@ from poster.content import reel_script, storyboard
 from poster.publish import instagram as ig_pub
 from poster.publish import media_host, meta
 from poster.render.reel import audio as reel_audio
-from poster.render.reel import character_svg, hyperframes_builder, hyperframes_engine, lipsync
+from poster.render.reel import device_mockups, hyperframes_builder, hyperframes_engine
 from poster.render.reel import hud as reel_hud
 from poster.render.reel import renderer as reel_renderer
 from poster.utils import text as text_utils
@@ -442,72 +442,52 @@ class ReelsPipelineTests(unittest.TestCase):
             pub_card.assert_not_called()
             self.assertIn("Published 45s Reel (media ID `ig-reel-999`)", summary_file.read_text(encoding="utf-8"))
 
-    def test_lipsync_preston_blair_visemes_and_wav_rms_gating(self):
+    def test_3d_device_mockups_and_dynamic_5_style_cinema_selection(self):
+        mb = device_mockups.build_macbook_pro_html("<div>demo</div>")
+        self.assertIn('id="device-rig"', mb)
+        self.assertIn("mb-notch", mb)
+        self.assertIn("mb-trackpad", mb)
+        self.assertNotIn("\uf8ff", mb)  # No Windows-tofu Apple PUA glyph
+
+        ip = device_mockups.build_iphone_pro_html("<div>demo</div>")
+        self.assertIn("ios-island", ip)
+        self.assertIn("ip-chassis", ip)
+
+        # Mobile story -> mobile_spotlight_3d; rumor/settlement -> editorial or benchmark; GPU/faster -> benchmark or spatial
+        mobile_t = {**_make_sample_topic(), "topic_tag": "Mobile Phones", "text": "Apple iPhone 18 Pro adds on-device AI chip", "summary": "New smartphone silicon."}
+        self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {}), "mobile_spotlight_3d")
+
+        rumor_t = _make_sample_topic(is_rumor=True)
+        self.assertIn(hyperframes_builder.pick_cinema_style(rumor_t, {}), ("editorial_cinema_zoom", "speed_benchmark_film"))
+
+        # Explicit cinema_style override always wins
+        for st in hyperframes_builder.CINEMA_STYLES:
+            self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {"cinema_style": st}), st)
+
+    def test_kinetic_figma_captions_split_on_pauses_beats_and_box_power_words(self):
         words = [
             {"word": "Google", "start": 0.15, "end": 0.55},
-            {"word": "paid", "start": 0.60, "end": 0.90},
-            {"word": "$1", "start": 1.35, "end": 1.65},
-            {"word": "billion", "start": 1.70, "end": 2.20},
+            {"word": "just", "start": 0.60, "end": 0.85},
+            {"word": "paid", "start": 0.90, "end": 1.15},
+            {"word": "$1B", "start": 1.20, "end": 1.65},
+            # 0.45s vocal pause triggers a clean sentence split even without punctuation
+            {"word": "Schools", "start": 2.10, "end": 2.55},
+            {"word": "can", "start": 2.60, "end": 2.85},
+            {"word": "switch", "start": 2.90, "end": 3.30},
+            {"word": "off", "start": 3.35, "end": 3.60},
         ]
-        cues = lipsync.extract_viseme_cues(words, 2.80, voice_wav=None, use_rhubarb=False)
-        self.assertGreaterEqual(len(cues), 6)
-        self.assertAlmostEqual(cues[0]["start"], 0.0, places=2)
-        self.assertAlmostEqual(cues[-1]["end"], 2.80, places=2)
-        # Initial silence + mid pause (0.90..1.35) + trailing silence must produce rest shape 'X'.
-        self.assertEqual(cues[0]["shape"], "X")
-        self.assertEqual(cues[-1]["shape"], "X")
-        self.assertTrue(any(c["shape"] == "X" and 0.85 <= c["start"] <= 1.0 for c in cues))
-        for idx, cue in enumerate(cues):
-            self.assertIn(cue["shape"], lipsync.VISEME_SHAPES)
-            self.assertLess(cue["start"], cue["end"])
-            if idx > 0:
-                self.assertNotEqual(cue["shape"], cues[idx - 1]["shape"])
-
-        # WAV RMS gating silences low-amplitude segments while keeping spoken audio active.
-        import math
-        import struct
-
-        with tempfile.TemporaryDirectory() as tmp:
-            wav_p = Path(tmp) / "voice.wav"
-            sr = 16_000
-            frames = bytearray()
-            for i in range(int(sr * 2.0)):
-                t = i / sr
-                # Loud tone in first 0.8s, pure silence after 0.8s
-                amp = 16000.0 * math.sin(2.0 * math.pi * 220.0 * t) if t < 0.8 else 0.0
-                frames.extend(struct.pack("<h", int(amp)))
-            with wave.open(str(wav_p), "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(sr)
-                wf.writeframes(bytes(frames))
-
-            gated = lipsync.extract_viseme_cues(
-                [
-                    {"word": "hello", "start": 0.10, "end": 0.65},
-                    {"word": "ghost", "start": 1.10, "end": 1.70},
-                ],
-                2.0,
-                voice_wav=wav_p,
-                use_rhubarb=False,
-            )
-            loud_shapes = {c["shape"] for c in gated if c["start"] < 0.70 and c["end"] > 0.10}
-            silent_shapes = {c["shape"] for c in gated if c["end"] > 1.05}
-            self.assertTrue(any(s != "X" for s in loud_shapes))
-            self.assertEqual(silent_shapes, {"X"})
-
-    def test_character_svg_contains_all_visemes_emotions_and_arms(self):
-        svg = character_svg.build_host_character_svg()
-        self.assertIn('id="host-svg"', svg)
-        self.assertIn('id="char-body"', svg)
-        self.assertIn('id="char-head"', svg)
-        self.assertIn('id="char-eyelids"', svg)
-        for shape in lipsync.VISEME_SHAPES:
-            self.assertIn(f'id="mouth-{shape}"', svg)
-        for emo in reel_script.HOST_EMOTIONS:
-            self.assertIn(f'id="brows-{emo}"', svg)
-        for arm in ("arm-open", "arm-point-up", "arm-wave", "arm-chin"):
-            self.assertIn(f'id="{arm}"', svg)
+        phrases = hyperframes_builder._group_kinetic_caption_phrases(
+            words, 5.0, beat_windows=[(0.0, 2.0), (2.0, 5.0)]
+        )
+        self.assertGreaterEqual(len(phrases), 3)
+        # "$1B" must never merge with "Schools" across the pause/beat boundary
+        for p in phrases:
+            toks = [w["word"] for w in p["words"]]
+            self.assertFalse("$1B" in toks and "Schools" in toks)
+        # At least one phrase highlights a power word ("Google" or "$1B") in Figma box role
+        roles = [w["role"] for p in phrases for w in p["words"]]
+        self.assertIn("box", roles)
+        self.assertIn("dim", roles)
 
     def test_reel_script_visual_scenes_bar_chart_and_ui_simulation(self):
         topic = _make_sample_topic(is_rumor=False)
@@ -518,10 +498,8 @@ class ReelsPipelineTests(unittest.TestCase):
             self.assertIsInstance(vs, dict)
             self.assertIn(vs.get("type"), reel_script.VISUAL_SCENE_TYPES)
 
-        # Beat 2 ("switch off AI") triggers interactive ui_simulation toggle off!
         self.assertEqual(script["beats"][1]["visual_scene"]["type"], "ui_simulation")
         self.assertFalse(script["beats"][1]["visual_scene"]["toggle_on"])
-        # Beat 4 ($1B vs TikTok $400M) triggers racing animated_bar_chart!
         self.assertEqual(script["beats"][3]["visual_scene"]["type"], "animated_bar_chart")
         bars = script["beats"][3]["visual_scene"]["bars"]
         self.assertEqual(len(bars), 2)
@@ -529,52 +507,43 @@ class ReelsPipelineTests(unittest.TestCase):
         self.assertEqual(bars[-1]["pct"], 100)
         self.assertTrue(bars[-1]["highlight"])
 
-    def test_hyperframes_builder_all_6_templates_all_8_scenes_and_xss_safety(self):
+    def test_hyperframes_builder_all_5_cinema_styles_and_xss_safety(self):
         topic = _make_sample_topic()
         topic["text"] = "<script>alert(1)</script> Breakthrough chip launch"
         base_script = reel_script.build_local_reel_script(topic)
-        # Exercise every scene type including timeline_shift, stat_odometer, and pause_specs.
-        alt_script = {
-            **base_script,
-            "beats": [
-                {**base_script["beats"][0], "visual_scene": {"type": "media_spotlight", "headline": "==Safe== <b>Title</b>", "badge": "LIVE"}},
-                {**base_script["beats"][1], "visual_scene": {"type": "timeline_shift", "before_label": "OLD", "before_text": "Manual setup", "now_label": "NEW", "now_text": "One-click toggle"}},
-                {**base_script["beats"][2], "visual_scene": {"type": "animated_flowchart", "title": "FLOW", "steps": [{"num": "01", "label": "Step 1"}, {"num": "02", "label": "Step 2"}, {"num": "03", "label": "Step 3"}]}},
-                {**base_script["beats"][3], "visual_scene": {"type": "stat_odometer", "stat": "$1.5B", "label": "RECORD", "sub_fact": "Verified deal."}},
-                {**base_script["beats"][4], "visual_scene": {"type": "versus_duel", "left_label": "WIN", "left_text": "Fast", "right_label": "CATCH", "right_text": "Pending"}},
-                {**base_script["beats"][5], "visual_scene": {"type": "interactive_closer", "mode": "pause_specs", "pause_title": "PAUSE", "specs": [{"k": "SRC", "v": "<b>TC</b>"}]}},
-            ],
-        }
         pal = {"deep": (12, 14, 24), "accent": (56, 148, 255), "wash": (40, 120, 230)}
         windows = [(0.0, 5.0), (5.0, 10.0), (10.0, 15.0), (15.0, 20.0), (20.0, 25.0), (25.0, 30.0)]
-        words = [{"word": "Hello", "start": 0.2, "end": 0.6}, {"word": "world", "start": 0.7, "end": 1.2}]
-        visemes = lipsync.extract_viseme_cues(words, 30.0, use_rhubarb=False)
+        words = [
+            {"word": "Google", "start": 0.2, "end": 0.6},
+            {"word": "just", "start": 0.65, "end": 0.9},
+            {"word": "shipped", "start": 0.95, "end": 1.4},
+            {"word": "$1B", "start": 1.45, "end": 2.0},
+        ]
 
         with tempfile.TemporaryDirectory() as tmp:
-            for tpl in reel_script.REEL_TEMPLATES:
-                for variant_idx, sc in enumerate((base_script, alt_script)):
-                    pdir = Path(tmp) / f"{tpl}_{variant_idx}"
-                    idx_html = hyperframes_builder.build_hyperframes_project(
-                        pdir,
-                        topic=topic,
-                        reel_script={**sc, "template": tpl},
-                        palette=pal,
-                        beat_windows=windows,
-                        word_timings=words,
-                        viseme_cues=visemes,
-                        total_duration=30.0,
-                        beat_image_files=["beat_00.jpg", None, None, None, None, None],
-                        handle="@<xss>",
-                        allow_remote_fonts=False,
-                    )
-                    html_txt = idx_html.read_text(encoding="utf-8")
-                    self.assertIn('data-composition-id="root"', html_txt)
-                    self.assertIn('window.__timelines["root"] = tl;', html_txt)
-                    self.assertIn('id="top-pill-0"', html_txt)
-                    self.assertIn('id="host-cue-0"', html_txt)
-                    self.assertNotIn("textContent:", html_txt)
-                    self.assertNotIn("<script>alert(1)</script>", html_txt)
-                    self.assertNotIn("@<xss>", html_txt)
+            for st in hyperframes_builder.CINEMA_STYLES:
+                pdir = Path(tmp) / st
+                idx_html = hyperframes_builder.build_hyperframes_project(
+                    pdir,
+                    topic=topic,
+                    reel_script={**base_script, "cinema_style": st},
+                    palette=pal,
+                    beat_windows=windows,
+                    word_timings=words,
+                    total_duration=30.0,
+                    beat_image_files=["beat_00.jpg", None, None, None, None, None],
+                    handle="@<xss>",
+                    allow_remote_fonts=False,
+                )
+                html_txt = idx_html.read_text(encoding="utf-8")
+                self.assertIn('data-composition-id="root"', html_txt)
+                self.assertIn('window.__timelines["root"] = tl;', html_txt)
+                self.assertIn(f'"style": "{st}"', html_txt)
+                self.assertNotIn("textContent:", html_txt)
+                self.assertNotIn("<script>alert(1)</script>", html_txt)
+                self.assertNotIn("@<xss>", html_txt)
+                if st in {"keynote_3d_device", "mobile_spotlight_3d", "speed_benchmark_film", "spatial_orbit_3d"}:
+                    self.assertIn("fig-handle", html_txt)
 
     def test_hyperframes_engine_mocked_render_and_auto_fallback(self):
         topic = _make_sample_topic()
@@ -585,7 +554,6 @@ class ReelsPipelineTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tpath = Path(tmp)
-            # Fake studio directory structure
             studio = tpath / "studio"
             cli_mjs = studio / "node_modules" / "hyperframes" / "bin" / "hyperframes.mjs"
             cli_mjs.parent.mkdir(parents=True, exist_ok=True)
@@ -606,7 +574,6 @@ class ReelsPipelineTests(unittest.TestCase):
 
             def fake_run(cmd, **kwargs):
                 calls.append((list(cmd), kwargs.get("env")))
-                # Write expected output file for each of the 3 subprocess calls (hyperframes, mux, cover).
                 if "-o" in cmd:
                     Path(cmd[cmd.index("-o") + 1]).write_bytes(b"rawmp4")
                 elif cmd[-1].endswith(".mp4"):
@@ -648,14 +615,13 @@ class ReelsPipelineTests(unittest.TestCase):
                 )
 
             self.assertEqual(meta_out["engine"], "hyperframes")
-            self.assertGreater(meta_out["viseme_count"], 0)
+            self.assertIn(meta_out["cinema_style"], hyperframes_builder.CINEMA_STYLES)
             self.assertEqual(len(calls), 3)
             self.assertIn("render", calls[0][0])
             self.assertEqual(calls[0][1]["HYPERFRAMES_FFMPEG_PATH"], "/usr/bin/ffmpeg")
             self.assertEqual(calls[0][1]["HYPERFRAMES_FFPROBE_PATH"], str(ffprobe_stub))
             self.assertEqual(calls[0][1]["CHROME_PATH"], "/usr/bin/chrome")
 
-            # Verify renderer REEL_ENGINE=auto falls back cleanly to ffmpeg on HyperFrames error.
             os.environ["REEL_ENGINE"] = "auto"
             os.environ["CARD_RENDERER"] = "auto"
             fb_mp4 = tpath / "fallback.mp4"

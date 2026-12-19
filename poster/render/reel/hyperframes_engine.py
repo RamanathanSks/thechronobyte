@@ -1,12 +1,11 @@
-"""HyperFrames animated character Reel render engine (100% free, CPU-only, zero GPU).
+"""HyperFrames 3D Device Cinema Reel render engine (100% free, CPU-only, zero GPU).
 
 Orchestrates:
-1. Lip-sync viseme extraction (`extract_viseme_cues`) from Edge-TTS word timings + voice WAV.
-2. Self-contained HyperFrames HTML + GSAP project generation (`build_hyperframes_project`).
-3. Parallel deterministic 30 FPS 1080x1920 video rendering via local `hyperframes` Node CLI.
-4. Meta-compliant FFmpeg muxing (`yuv420p(tv, bt709)` + `-movflags +faststart` + stereo 48 kHz AAC)
-   combining the rendered animation with the mastered 4-act voice + BGM + SFX track.
-5. Crisp 1080x1920 JPEG cover frame extraction at Beat 1 peak.
+1. Self-contained HyperFrames HTML + GSAP 3D MacBook/iPhone project (`build_hyperframes_project`).
+2. Parallel deterministic 30 FPS 1080x1920 video rendering via local `hyperframes` Node CLI.
+3. Meta-compliant FFmpeg muxing (`yuv420p(tv, bt709)` + `-movflags +faststart` + stereo 48 kHz AAC)
+   combining the rendered animation with the mastered 4-act voice + BGM + UI SFX track.
+4. Crisp 1080x1920 JPEG cover frame extraction at Beat 1 establishing peak.
 """
 
 from __future__ import annotations
@@ -27,8 +26,8 @@ from poster.render.reel.audio import SAMPLE_RATE, find_ffmpeg_binary
 from poster.render.reel.hyperframes_builder import (
     build_hyperframes_project,
     find_hyperframes_studio_dir,
+    pick_cinema_style,
 )
-from poster.render.reel.lipsync import extract_viseme_cues
 
 LOGGER = logging.getLogger(__name__)
 
@@ -106,7 +105,6 @@ def _save_beat_media_assets(
             filenames.append(None)
             continue
         rgb = raw_img.convert("RGB")
-        # Cap dimensions to 1280px max edge for snappy Chrome decode and minimal RAM.
         if max(rgb.size) > 1280:
             rgb = ImageOps.contain(rgb, (1280, 1280), method=Image.Resampling.LANCZOS)
         fname = f"beat_{idx:02d}.jpg"
@@ -141,7 +139,7 @@ def render_hyperframes_reel(
     allow_remote_fonts: bool = True,
     studio_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Render a full 1080x1920 30 FPS lip-synced character Reel via HyperFrames + FFmpeg mux."""
+    """Render a full 1080x1920 30 FPS 3D Device Cinema Reel via HyperFrames + FFmpeg mux."""
     started = time.monotonic()
     studio = studio_dir or find_hyperframes_studio_dir()
     hf_cli = find_hyperframes_cli_entry(studio)
@@ -167,15 +165,9 @@ def render_hyperframes_reel(
     word_timings = list(audio_info["word_timings"])
     beats = list(script.get("beats") or [])[: len(beat_windows)]
     template = str(script.get("template") or "studio_glass").strip().lower()
+    cinema_style = pick_cinema_style(topic, script)
 
-    # 1) Extract frame-accurate mouth viseme cues (Preston Blair X/A-H).
-    viseme_cues = extract_viseme_cues(
-        word_timings,
-        total_dur,
-        voice_wav=audio_info.get("voice_wav"),
-    )
-
-    # 2) Build self-contained HyperFrames composition project directory.
+    # 1) Build self-contained HyperFrames 3D device composition project directory.
     proj_dir = work_dir / "hf_project"
     proj_dir.mkdir(parents=True, exist_ok=True)
     beat_files = _save_beat_media_assets(unique_slots, len(beats), proj_dir)
@@ -186,7 +178,6 @@ def render_hyperframes_reel(
         palette=palette,
         beat_windows=beat_windows,
         word_timings=word_timings,
-        viseme_cues=viseme_cues,
         total_duration=total_dur,
         beat_image_files=beat_files,
         studio_dir=studio,
@@ -194,7 +185,7 @@ def render_hyperframes_reel(
         allow_remote_fonts=allow_remote_fonts,
     )
 
-    # 3) Run HyperFrames headless deterministic frame renderer -> raw_video.mp4.
+    # 2) Run HyperFrames headless deterministic frame renderer -> raw_video.mp4.
     raw_video_mp4 = work_dir / "hf_raw_video.mp4"
     workers = _resolve_worker_count()
     quality = os.getenv("HYPERFRAMES_QUALITY", "standard").strip().lower() or "standard"
@@ -229,18 +220,18 @@ def render_hyperframes_reel(
         "off",
     ]
     LOGGER.info(
-        "[4/6 Reel] Rendering %.1fs character Reel via HyperFrames (workers=%d, quality=%s, visemes=%d)...",
+        "[4/6 Reel] Rendering %.1fs %s Reel via HyperFrames (workers=%d, quality=%s)...",
         total_dur,
+        cinema_style,
         workers,
         quality,
-        len(viseme_cues),
     )
     hf_res = subprocess.run(hf_cmd, env=env, capture_output=True, text=True, timeout=420)
     if hf_res.returncode != 0 or not raw_video_mp4.is_file():
         tail = (hf_res.stderr or hf_res.stdout or "")[-600:]
         raise RuntimeError(f"HyperFrames render failed (rc={hf_res.returncode}): {tail}")
 
-    # 4) Mux HyperFrames MP4 + mastered 4-act stereo WAV into Meta-compliant Reel MP4.
+    # 3) Mux HyperFrames MP4 + mastered 4-act stereo WAV into Meta-compliant Reel MP4.
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
     mux_cmd = [
         ffmpeg_bin,
@@ -276,10 +267,10 @@ def render_hyperframes_reel(
     if mux_res.returncode != 0 or not output_mp4.is_file():
         raise RuntimeError(f"FFmpeg mux after HyperFrames failed (rc={mux_res.returncode}): {mux_res.stderr[-500:]}")
 
-    # 5) Extract crisp 1080x1920 JPEG cover thumbnail at Beat 1 visual peak.
+    # 4) Extract crisp 1080x1920 JPEG cover thumbnail at Beat 1 visual peak.
     cover_output_jpg.parent.mkdir(parents=True, exist_ok=True)
     beat0_end = float(beat_windows[0][1]) if beat_windows else 2.0
-    cover_ts = round(min(1.6, max(0.75, beat0_end * 0.42)), 2)
+    cover_ts = round(min(1.6, max(0.75, beat0_end * 0.35)), 2)
     cov_cmd = [
         ffmpeg_bin,
         "-y",
@@ -295,14 +286,13 @@ def render_hyperframes_reel(
 
     size_mb = output_mp4.stat().st_size / (1024.0 * 1024.0)
     LOGGER.info(
-        "[4/6 Reel] Rendered 1080x1920 30fps HyperFrames Character Reel %s "
-        "(%.2f MB, %.2fs, template=%s, voice=%s, visemes=%d, %.1fs total)",
+        "[4/6 Reel] Rendered 1080x1920 30fps HyperFrames %s Reel %s "
+        "(%.2f MB, %.2fs, voice=%s, %.1fs total)",
+        cinema_style,
         output_mp4.name,
         size_mb,
         total_dur,
-        template,
         audio_info.get("provider"),
-        len(viseme_cues),
         time.monotonic() - started,
     )
     return {
@@ -311,10 +301,10 @@ def render_hyperframes_reel(
         "duration": total_dur,
         "size_bytes": output_mp4.stat().st_size,
         "template": template,
+        "cinema_style": cinema_style,
         "engine": "hyperframes",
         "voice_provider": audio_info["provider"],
         "audio_mood": script.get("audio_mood"),
         "beat_windows": beat_windows,
         "word_count": len(word_timings),
-        "viseme_count": len(viseme_cues),
     }

@@ -1,13 +1,14 @@
-"""Build self-contained HyperFrames HTML + GSAP animated character & visual-context Reel projects.
+"""Multi-style 3D Motion-Graphics HyperFrames + GSAP Reel Studio ($0/month, CPU-only).
 
-Produces a deterministic 1080x1920 30 FPS composition (`index.html` + `gsap.min.js` + beat images)
-where every single visual element is driven by a single master GSAP timeline registered on
-`window.__timelines["root"]`:
-  - Smooth 30 FPS talking host character ('Byte') with 9 lip-sync mouth visemes, eye blinks,
-    idle breathing, head sway, 6 emotion brow states, and 4 gesture poses pointing at the stage
-  - 8 spring-animated context visualizers in the middle stage (no static text slides!)
-  - 6 distinct visual themes synced to each story's live scraped color palette
-  - Audio-reactive 12-bar equalizer beside the host + bottom-anchored word-by-word karaoke CC
+Takes high-craft Apple-Keynote / After Effects / Jitter tech Reels as a visual quality benchmark
+(obsidian studio depth, continuous 3D camera moves, mixed-weight Figma-selection captions, zero
+dashboard box clutter) while dynamically choosing among 5 genuinely distinct film styles per story:
+
+  1. `keynote_3d_device`     — 3D Space-Black MacBook Pro studio film with macro camera zooms & live OS/web UIs
+  2. `mobile_spotlight_3d`   — 3D Titanium iPhone Pro emerging from volumetric color glow with floating spec pills
+  3. `speed_benchmark_film`  — Kinetic mega-metrics, racing comparison bars, glowing stat callouts & 3D tilted photos
+  4. `spatial_orbit_3d`      — Layered 3D floating glass cards & verified photos gliding through Z-space parallax
+  5. `editorial_cinema_zoom` — Documentary full-bleed photography with animated glowing quote highlighter sweeps
 """
 
 from __future__ import annotations
@@ -17,414 +18,768 @@ import json
 import os
 import re
 import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from poster.content.reel_script import REEL_TEMPLATES
-from poster.render.carousel.html import GOOGLE_FONTS_LINK, format_highlighted_text
+from poster.render.carousel.html import GOOGLE_FONTS_LINK
 from poster.render.palette import derive_css_tokens
-from poster.render.reel.character_svg import build_host_character_svg
+from poster.render.reel.device_mockups import (
+    DEVICE_MOCKUP_CSS,
+    build_iphone_pro_html,
+    build_macbook_pro_html,
+)
 from poster.render.reel.hud import REEL_HEIGHT, REEL_WIDTH
+from poster.utils.seeds import story_seed
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _DEFAULT_STUDIO_DIR = _REPO_ROOT / "hyperframes_studio"
 
-_EMOTION_TO_ARM = {
-    "excited": "arm-wave",
-    "explaining": "arm-open",
-    "pointing": "arm-point-up",
-    "amazed": "arm-point-up",
-    "skeptical": "arm-chin",
-    "asking": "arm-open",
-}
+CINEMA_STYLES = (
+    "keynote_3d_device",
+    "mobile_spotlight_3d",
+    "speed_benchmark_film",
+    "spatial_orbit_3d",
+    "editorial_cinema_zoom",
+)
 
-_BEAT_CUE_LABELS = {
-    "hook": "BREAKDOWN STARTING →",
-    "setup": "WHAT JUST CHANGED",
-    "deep_dive": "LOOK AT HOW IT WORKS ↑",
-    "numbers": "WATCH THE NUMBERS ↑",
-    "catch": "REALITY CHECK",
-    "interactive": "YOUR TURN — COMMENT ↓",
-}
+_FILLER_WORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "can", "could",
+    "did", "do", "does", "for", "from", "get", "got", "had", "has", "have", "he",
+    "her", "here", "his", "how", "i", "if", "in", "into", "is", "it", "its", "it's",
+    "just", "like", "me", "my", "no", "not", "now", "of", "off", "on", "or", "our",
+    "out", "over", "she", "so", "some", "still", "than", "that", "the", "their",
+    "them", "then", "there", "these", "they", "this", "those", "to", "too", "up",
+    "us", "very", "was", "we", "were", "what", "when", "where", "which", "who",
+    "why", "will", "with", "would", "you", "your", "you're", "here's", "that's",
+})
 
 
 def find_hyperframes_studio_dir() -> Path | None:
     """Locate the hyperframes_studio directory containing node_modules/hyperframes & gsap."""
     override = os.getenv("HYPERFRAMES_STUDIO_DIR", "").strip()
     cand = Path(override) if override else _DEFAULT_STUDIO_DIR
-    if (cand / "node_modules" / "hyperframes").is_dir() and (cand / "node_modules" / "gsap" / "dist" / "gsap.min.js").is_file():
+    if (
+        (cand / "node_modules" / "hyperframes").is_dir()
+        and (cand / "node_modules" / "gsap" / "dist" / "gsap.min.js").is_file()
+    ):
         return cand
     return None
 
 
-def _group_cc_phrases(word_timings: list[dict[str, Any]], max_words: int = 4, max_chars: int = 28) -> list[list[dict[str, Any]]]:
-    phrases: list[list[dict[str, Any]]] = []
+def pick_cinema_style(topic: dict, reel_script: dict[str, Any]) -> str:
+    """Dynamically pick one of 5 distinct motion-graphics film styles matched to each story."""
+    env_override = os.getenv("REEL_CINEMA_STYLE", "").strip().lower()
+    if env_override in CINEMA_STYLES:
+        return env_override
+    explicit = str(reel_script.get("cinema_style") or "").strip().lower()
+    if explicit in CINEMA_STYLES:
+        return explicit
+
+    seed = story_seed(topic)
+    blob = " ".join([
+        str(topic.get("topic_tag") or ""),
+        str(topic.get("text") or ""),
+        str(topic.get("summary") or ""),
+    ]).lower()
+
+    # Rumors, court settlements, policy & investigations -> Documentary highlighter cinema
+    if topic.get("is_rumor") or any(k in blob for k in ("ftc", "lawsuit", "settlement", "antitrust", "ban ", "court", "leak", "rumor", "report says")):
+        return "editorial_cinema_zoom" if seed % 3 != 0 else "speed_benchmark_film"
+
+    # Mobile phones, iOS/Android flagships & mobile games -> 3D Titanium iPhone volumetric film
+    if any(k in blob for k in ("iphone", "ios ", "pixel ", "galaxy ", "oneplus", "smartphone", "mobile game", "snapdragon", "android phone")):
+        if not any(k in blob for k in ("linux desktop", "thin client", "windows")):
+            return "mobile_spotlight_3d"
+
+    # Hardware specs, GPUs, speedups & big numbers -> Kinetic Speed Benchmark film
+    if any(k in blob for k in ("faster", "benchmark", "gpu", "rtx", "ryzen", "fps", "ghz", "mhz", "million", "billion", "gb ", "tb ", "chip", "processor")):
+        return "speed_benchmark_film" if seed % 2 == 0 else "spatial_orbit_3d"
+
+    # Open-source, apps, OS, AI software & dev tools -> 3D MacBook Pro Keynote or Spatial Orbit
+    if any(k in blob for k in ("github", "open-source", "open source", "linux", "macos", "windows", "app", "browser", "ai ", "claude", "gemini", "openai", "agent")):
+        return ("keynote_3d_device", "spatial_orbit_3d", "speed_benchmark_film")[seed % 3]
+
+    # Gaming, space, general launches -> rotate cleanly across all 5 styles
+    return CINEMA_STYLES[seed % len(CINEMA_STYLES)]
+
+
+def _clean_word_token(word: str) -> str:
+    return re.sub(r"[^a-z0-9$%×x'.-]", "", str(word or "").lower()).strip("'.-")
+
+
+def _is_power_word_candidate(raw_word: str) -> int:
+    w = str(raw_word or "").strip()
+    clean = _clean_word_token(w)
+    if not clean or clean in _FILLER_WORDS:
+        return 0
+    if re.search(r"[\$€£₹]\d|\d+(?:\.\d+)?\s*(?:%|gb|tb|mb|ghz|mhz|khz|ms|x|×|k|m|b)\b|\d{2,}", w, re.I):
+        return 100
+    stripped = re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", w)
+    if len(stripped) >= 2 and (stripped[0].isupper() or any(c.isupper() for c in stripped[1:])):
+        return 75
+    if len(clean) >= 6:
+        return 48
+    if len(clean) >= 4:
+        return 30
+    return 15
+
+
+def _group_kinetic_caption_phrases(
+    word_timings: list[dict[str, Any]],
+    total_duration: float,
+    beat_windows: list[tuple[float, float]] | None = None,
+) -> list[dict[str, Any]]:
+    """Group Edge-TTS word timings into crisp 1-4 word mixed-weight phrases with Figma-box accents."""
+    raw_phrases: list[list[dict[str, Any]]] = []
     curr: list[dict[str, Any]] = []
-    curr_len = 0
+    curr_chars = 0
+    beat_starts = [float(s) for s, _ in (beat_windows or [])[1:]]
+
     for item in word_timings:
         w = str(item.get("word") or "").strip()
         if not w:
             continue
-        if curr and (len(curr) >= max_words or curr_len + len(w) + 1 > max_chars):
-            phrases.append(curr)
+        w_start = float(item.get("start") or 0.0)
+        # Split cleanly on natural Edge-TTS vocal pauses (>= 0.22s) or beat scene transitions.
+        if curr:
+            prev_end = float(curr[-1].get("end") or 0.0)
+            crossed_beat = any(prev_end - 0.05 < bs <= w_start + 0.05 for bs in beat_starts)
+            if (w_start - prev_end) >= 0.22 or crossed_beat:
+                raw_phrases.append(curr)
+                curr = []
+                curr_chars = 0
+        is_stat = bool(re.search(r"[\$€£₹]\d|\d+(?:\.\d+)?(?:%|gb|tb|x|×|b|m)\b", w, re.I))
+        if is_stat and len(curr) >= 2:
+            raw_phrases.append(curr)
             curr = []
-            curr_len = 0
+            curr_chars = 0
+        if curr and (len(curr) >= 4 or curr_chars + len(w) + 1 > 22):
+            raw_phrases.append(curr)
+            curr = []
+            curr_chars = 0
         curr.append(item)
-        curr_len += len(w) + 1
-        if w[-1] in ".!?":
-            phrases.append(curr)
+        curr_chars += len(w) + 1
+        if w[-1] in ".!?,;:—":
+            raw_phrases.append(curr)
             curr = []
-            curr_len = 0
+            curr_chars = 0
     if curr:
-        phrases.append(curr)
-    return phrases
+        raw_phrases.append(curr)
+
+    out: list[dict[str, Any]] = []
+    last_had_box = False
+    for p_idx, words in enumerate(raw_phrases):
+        p_start = float(words[0]["start"])
+        p_end = float(words[-1]["end"])
+        if p_idx + 1 < len(raw_phrases):
+            nxt_s = float(raw_phrases[p_idx + 1][0]["start"])
+            p_end = min(total_duration, max(p_end + 0.04, min(p_end + 0.16, nxt_s - 0.02)))
+        else:
+            p_end = min(total_duration, p_end + 0.25)
+
+        scores = [_is_power_word_candidate(w["word"]) for w in words]
+        best_i = max(range(len(scores)), key=lambda i: scores[i]) if scores else -1
+        best_score = scores[best_i] if best_i >= 0 else 0
+        use_box = (best_score >= 75) or (best_score >= 30 and not last_had_box)
+        box_idx = best_i if use_box else -1
+        last_had_box = use_box
+
+        entries: list[dict[str, Any]] = []
+        for wi, item in enumerate(words):
+            raw_w = str(item["word"]).strip()
+            clean = _clean_word_token(raw_w)
+            role = "box" if wi == box_idx else ("dim" if (clean in _FILLER_WORDS and len(words) > 1) else "bold")
+            entries.append({
+                "id": f"capw-{p_idx}-{wi}",
+                "word": raw_w,
+                "role": role,
+                "start": round(float(item["start"]), 3),
+                "end": round(float(item["end"]), 3),
+            })
+
+        total_txt = " ".join(w["word"] for w in entries)
+        split_at = len(entries) // 2 if (len(entries) >= 3 and len(total_txt) > 15) else None
+        out.append({
+            "id": f"capp-{p_idx}",
+            "start": round(p_start, 3),
+            "end": round(p_end, 3),
+            "words": entries,
+            "split_at": split_at,
+        })
+    return out
 
 
-def _theme_override_css(template: str) -> str:
-    """Distinct per-template visual skin across all 6 dynamic Chrono Byte styles."""
-    if template == "bold_flash":
-        return """
-        .pill { border-radius: 8px; background: var(--pop); color: var(--on-pop); border: none; font-weight: 800; }
-        .pill .dot { background: var(--on-pop); box-shadow: none; }
-        .stage-card { border-radius: 14px; background: rgba(9, 10, 15, 0.90); border: none; box-shadow: inset 10px 0 0 var(--pop), 0 22px 60px rgba(0, 0, 0, 0.58); padding-left: 38px; }
-        .hook-h1 { font-family: 'Anton', Impact, sans-serif; text-transform: uppercase; line-height: 1.20; }
-        .hook-h1 .hl { background: var(--pop); color: var(--on-pop); padding: 0 12px 3px 12px; border-radius: 6px; text-shadow: none; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-        .cc-bar { border-radius: 10px; background: rgba(8, 9, 14, 0.92); border: none; box-shadow: inset 6px 0 0 var(--pop), 0 14px 36px rgba(0, 0, 0, 0.55); padding-left: 28px; }
-        .cc-word.active { border-radius: 6px; }
-        """
-    if template == "cyber_hud":
-        return """
-        .pill { border-radius: 4px; background: rgba(5, 11, 16, 0.90); border: 1.5px solid var(--pop); font-family: 'JetBrains Mono', monospace; }
-        .handle-chip { border-radius: 4px; border: 1px solid rgba(var(--pop-rgb), 0.5); color: var(--pop); }
-        .stage-card { border-radius: 4px; background: rgba(5, 10, 16, 0.90); border: 1.5px solid rgba(var(--pop-rgb), 0.72); box-shadow: 0 0 38px rgba(var(--pop-rgb), 0.18); }
-        .host-telemetry { border-radius: 4px; background: rgba(5, 10, 16, 0.90); border: 1.5px solid var(--pop); }
-        .micro-tag::before { content: '// '; opacity: 0.85; }
-        .hook-h1 { font-family: 'Space Grotesk', sans-serif; font-weight: 800; }
-        .cc-bar { border-radius: 4px; background: rgba(5, 10, 16, 0.90); border: 1.5px solid var(--pop); font-family: 'JetBrains Mono', monospace; }
-        .cc-word.active { border-radius: 3px; }
-        """
-    if template == "editorial_mag":
-        return """
-        .pill { border-radius: 4px; background: rgba(14, 13, 12, 0.88); border: 1px solid rgba(245, 240, 232, 0.35); }
-        .stage-card { border-radius: 10px; background: rgba(16, 15, 14, 0.90); border: 1px solid rgba(245, 240, 232, 0.22); border-top: 4px solid var(--pop); }
-        .hook-h1, .scene-title, .stat-big { font-family: 'Playfair Display', Georgia, serif !important; font-weight: 900; }
-        .cc-bar { border-radius: 10px; background: rgba(14, 13, 12, 0.90); border: 1px solid rgba(255, 255, 255, 0.2); }
-        """
-    if template == "swiss_brutalist":
-        return """
-        .pill { border-radius: 0; background: #f6f4ee; color: #0a0b0e; border: 3px solid #0a0b0e; box-shadow: 5px 5px 0 var(--pop); font-weight: 800; }
-        .pill .dot { background: var(--pop); box-shadow: none; }
-        .handle-chip { border-radius: 0; background: #0a0b0e; border: 2px solid #f6f4ee; color: #f6f4ee; }
-        .stage-card { border-radius: 0; background: #f6f4ee; color: #0b0c10; border: 3px solid #0b0c10; box-shadow: 10px 10px 0 var(--pop); }
-        .stage-card h1, .stage-card h2, .stage-card h3, .stage-card p, .stage-card .flow-lbl, .stage-card .bar-lbl, .stage-card .bar-val, .stage-card .stat-lbl, .stage-card .stat-sub, .stage-card .spec-v, .stage-card .ui-toggle-lbl, .stage-card .ui-summary, .stage-card .tl-text, .stage-card .duel-text { color: #0b0c10 !important; text-shadow: none !important; }
-        .stage-card .micro-tag, .stage-card .scene-kicker { background: var(--pop); color: var(--on-pop) !important; display: inline-block; padding: 4px 10px; }
-        .stage-card .stat-big { color: #0b0c10 !important; text-shadow: 4px 4px 0 var(--pop) !important; }
-        .stage-card .flow-box, .stage-card .tl-box, .stage-card .duel-box, .stage-card .ui-window { background: #ffffff; border: 2px solid #0b0c10; border-radius: 0; }
-        .stage-card .flow-badge { border-radius: 0; background: #0b0c10; color: #f6f4ee; }
-        .stage-card .bar-track { background: rgba(11,12,16,0.14); border-radius: 0; }
-        .stage-card .bar-fill { border-radius: 0; }
-        .stage-card .spec-row { border-top: 2px solid rgba(11,12,16,0.2); }
-        .stage-card .vote-btn { border-radius: 0; border: 3px solid #0b0c10; }
-        .stage-card .vote-btn.b { background: #0b0c10; color: #f6f4ee; }
-        .host-telemetry { border-radius: 0; background: #0b0c10; border: 3px solid #f6f4ee; box-shadow: 7px 7px 0 var(--pop); }
-        .cc-bar { border-radius: 0; background: #0b0c10; border: 3px solid #f6f4ee; box-shadow: 6px 6px 0 var(--pop); }
-        .cc-word.active { border-radius: 0; }
-        """
-    if template == "cinema_spotlight":
-        return """
-        .pill { border-radius: 999px; background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 255, 255, 0.26); }
-        .stage-card { border-radius: 22px; background: rgba(8, 10, 16, 0.68); border: 1px solid rgba(255, 255, 255, 0.18); border-bottom: 4px solid var(--pop); }
-        .hook-h1 { font-family: 'Space Grotesk', sans-serif; font-weight: 800; }
-        .cc-bar { border-radius: 14px; background: rgba(0, 0, 0, 0.65); }
-        """
-    # Default: studio_glass
-    return """
-    .stage-card { border-radius: 26px; background: rgba(10, 13, 22, 0.86); border: 1.5px solid rgba(var(--pop-rgb), 0.52); box-shadow: 0 24px 66px rgba(0, 0, 0, 0.64); }
-    .hook-h1 { font-family: 'Anton', Impact, sans-serif; text-transform: uppercase; letter-spacing: 0.012em; }
+def _render_captions_html(phrases: list[dict[str, Any]], style: str) -> str:
+    """Render top-floating mixed-weight captions (Figma blue handles on 3D tech styles, marker highlight on editorial)."""
+    use_figma_handles = style in {"keynote_3d_device", "mobile_spotlight_3d", "speed_benchmark_film", "spatial_orbit_3d"}
+    blocks: list[str] = []
+    for p in phrases:
+        words = p["words"]
+        split_at = p["split_at"]
+
+        def _rw(w: dict[str, Any]) -> str:
+            esc = html.escape(w["word"])
+            if w["role"] == "box":
+                if use_figma_handles:
+                    return (
+                        f'<span class="cap-w cap-box" id="{w["id"]}">'
+                        f'  <span class="fig-handle tl"></span>'
+                        f'  <span class="fig-txt">{esc}</span>'
+                        f'  <span class="fig-handle br"></span>'
+                        f"</span>"
+                    )
+                if style == "speed_benchmark_film":
+                    return f'<span class="cap-w cap-accent-glow" id="{w["id"]}">{esc}</span>'
+                return f'<span class="cap-w cap-ed-mark" id="{w["id"]}">{esc}</span>'
+            cls = "cap-dim" if w["role"] == "dim" else "cap-bold"
+            return f'<span class="cap-w {cls}" id="{w["id"]}">{esc}</span>'
+
+        if split_at:
+            mc = max(
+                sum(len(w["word"]) + 1 for w in words[:split_at]),
+                sum(len(w["word"]) + 1 for w in words[split_at:]),
+            )
+            px = 66 if mc <= 14 else (55 if mc <= 19 else 46)
+            l1 = " ".join(_rw(w) for w in words[:split_at])
+            l2 = " ".join(_rw(w) for w in words[split_at:])
+            inner = f'<div class="cap-line" style="font-size:{px}px;">{l1}</div><div class="cap-line" style="font-size:{px}px;">{l2}</div>'
+        else:
+            mc = sum(len(w["word"]) + 1 for w in words)
+            px = 70 if mc <= 10 else (62 if mc <= 15 else (52 if mc <= 20 else 44))
+            inner = f'<div class="cap-line" style="font-size:{px}px;">{" ".join(_rw(w) for w in words)}</div>'
+
+        blocks.append(f'<div class="cap-phrase" id="{p["id"]}">{inner}</div>')
+    return "\n".join(blocks)
+
+
+def _truncate(text: str, limit: int) -> str:
+    s = re.sub(r"\s+", " ", str(text or "").replace("==", "")).strip()
+    if len(s) <= limit:
+        return s
+    cut = s[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return (cut or s[:limit]).strip() + "…"
+
+
+def _story_facts(topic: dict, beats: list[dict[str, Any]], beat_files: list[str | None]) -> dict[str, Any]:
+    """Normalize verified story facts & unique per-beat image filenames for all 5 film directors."""
+    b0 = beats[0] if len(beats) > 0 else {}
+    b1 = beats[1] if len(beats) > 1 else {}
+    b2 = beats[2] if len(beats) > 2 else {}
+    b3 = beats[3] if len(beats) > 3 else {}
+    b4 = beats[4] if len(beats) > 4 else {}
+    b5 = beats[5] if len(beats) > 5 else {}
+
+    tag = str(topic.get("topic_tag") or "").strip()
+    source = str(topic.get("source") or "Verified News").strip()
+    brand = tag if (tag and len(tag) <= 18) else source.split()[0][:18]
+    headline = str(topic.get("text") or "Breaking Tech Update").strip()
+    summary = str(topic.get("summary") or headline).strip()
+    is_rumor = bool(topic.get("is_rumor"))
+
+    bullets = [_truncate(str(x), 74) for x in (b2.get("bullets") or []) if str(x).strip()]
+    while len(bullets) < 3:
+        bullets.append(_truncate(summary if len(bullets) == 0 else headline, 68))
+
+    sc3 = b3.get("visual_scene") if isinstance(b3.get("visual_scene"), dict) else {}
+    hero_stat = _truncate(str(b3.get("stat") or sc3.get("stat") or "NEW"), 14)
+    hero_stat_lbl = _truncate(str(b3.get("stat_label") or sc3.get("label") or brand.upper()), 26)
+    hero_sub = _truncate(str(b3.get("sub_fact") or sc3.get("footnote") or sc3.get("sub_fact") or summary), 110)
+
+    bars = sc3.get("bars") if isinstance(sc3.get("bars"), list) and len(sc3.get("bars")) >= 2 else None
+    if bars:
+        cmp_a_lbl = _truncate(str(bars[0].get("label") or "Before"), 20)
+        cmp_a_val = _truncate(str(bars[0].get("display") or "Prior"), 14)
+        cmp_a_pct = max(18, min(95, int(bars[0].get("pct") or 40)))
+        cmp_b_lbl = _truncate(str(bars[-1].get("label") or brand), 20)
+        cmp_b_val = _truncate(str(bars[-1].get("display") or hero_stat), 14)
+        cmp_b_pct = max(35, min(100, int(bars[-1].get("pct") or 100)))
+    else:
+        cmp_a_lbl, cmp_a_val, cmp_a_pct = "Previous Standard", "Before", 38
+        cmp_b_lbl, cmp_b_val, cmp_b_pct = hero_stat_lbl, hero_stat, 100
+
+    imgs = [beat_files[i] if i < len(beat_files) else None for i in range(6)]
+    first_img = next((x for x in imgs if x), None)
+    imgs = [x or first_img for x in imgs]
+
+    tags: list[str] = []
+    for t in (topic.get("matched_trends") or []):
+        cl = re.sub(r"[^a-z0-9-]+", "-", str(t).lower()).strip("-")
+        if cl and cl not in tags:
+            tags.append(cl)
+    for fallback in (re.sub(r"[^a-z0-9-]+", "-", brand.lower()).strip("-"), "tech", "verified", "2026"):
+        if fallback and fallback not in tags:
+            tags.append(fallback)
+
+    return {
+        "brand": brand,
+        "monogram": re.sub(r"[^A-Za-z0-9]", "", brand)[:2].upper() or "CB",
+        "source": source,
+        "headline": headline,
+        "banner": _truncate(str(b0.get("banner") or headline), 52),
+        "setup_label": _truncate(str(b1.get("chip_label") or "WHAT CHANGED"), 26),
+        "setup_text": _truncate(str(b1.get("chip_text") or summary), 118),
+        "bullets": bullets[:3],
+        "stat": hero_stat,
+        "stat_label": hero_stat_lbl,
+        "stat_sub": hero_sub,
+        "cmp_a_lbl": cmp_a_lbl,
+        "cmp_a_val": cmp_a_val,
+        "cmp_a_pct": cmp_a_pct,
+        "cmp_b_lbl": cmp_b_lbl,
+        "cmp_b_val": cmp_b_val,
+        "cmp_b_pct": cmp_b_pct,
+        "upside_lbl": _truncate(str(b4.get("left_label") or "THE UPSIDE"), 22),
+        "upside_txt": _truncate(str(b4.get("left_text") or summary), 108),
+        "catch_lbl": _truncate(str(b4.get("right_label") or "THE CATCH"), 22),
+        "catch_txt": _truncate(str(b4.get("right_text") or "Real-world rollout and limits still apply."), 108),
+        "prompt_q": _truncate(str(b5.get("prompt_line") or "WHAT DO YOU THINK?"), 46),
+        "opt_a": _truncate(str(b5.get("option_a") or "BIG WIN 🔥"), 18),
+        "opt_b": _truncate(str(b5.get("option_b") or "EASY SKIP 💀"), 18),
+        "is_rumor": is_rumor,
+        "imgs": imgs,
+        "tags": tags[:6],
+        "toggle_on": bool(
+            (b1.get("visual_scene") or {}).get("toggle_on", True)
+            if isinstance(b1.get("visual_scene"), dict)
+            else True
+        ),
+    }
+
+
+def _img_or_grad(fname: str | None, cls: str, img_id: str = "") -> str:
+    id_attr = f' id="{img_id}"' if img_id else ""
+    if fname:
+        return f'<img class="{cls}"{id_attr} src="./{fname}" alt="" />'
+    return f'<div class="{cls} grad-fallback"{id_attr}></div>'
+
+
+# ---------------------------------------------------------------------------
+# STAGE 1 & 2: 3D DEVICE STUDIO (MacBook Pro OR Titanium iPhone Pro)
+# ---------------------------------------------------------------------------
+def _build_device_stage_html(
+    facts: dict[str, Any],
+    *,
+    is_phone: bool,
+    handle: str,
+    date_label: str,
+) -> str:
+    imgs = facts["imgs"]
+    b = facts["brand"]
+    eyebrow = "UNCONFIRMED LEAK" if facts["is_rumor"] else f"{facts['source'].upper()} · {b.upper()}"
+
+    # Beat 1: Hero Launch + 3D Floating Spec/Icon Pop-Out
+    s0 = f"""
+    <div class="sc-layer" id="scene-0" style="opacity:1;">
+      {_img_or_grad(imgs[0], "sc-bg-cover dim-photo", "s0-img")}
+      <div class="sc-vignette"></div>
+      <div class="dev-hero-inner">
+        <div class="dev-eyebrow">{html.escape(eyebrow)}</div>
+        <div class="dev-hero-h" id="s0-title">{html.escape(facts['banner'])}</div>
+        <div class="dev-pop-chip" id="s0-pop">
+          <span class="dev-pop-mono">{html.escape(facts['monogram'])}</span>
+          <span class="dev-pop-stat">{html.escape(facts['stat'])}</span>
+        </div>
+      </div>
+    </div>
+    """
+
+    # Beat 2: Clean Native OS Spotlight + Live Photo Window + Scanner Beam
+    s1 = f"""
+    <div class="sc-layer dev-os-bg" id="scene-1" style="opacity:0;">
+      <div class="dev-split-grid">
+        <div class="dev-glass-win">
+          <div class="dev-win-bar"><span class="tl-dots"><i class="r"></i><i class="y"></i><i class="g"></i></span><span>{html.escape(b)}</span></div>
+          <div class="dev-win-pad">
+            <div class="dev-tag">{html.escape(facts['setup_label'])}</div>
+            <div class="dev-body-lg">{html.escape(facts['setup_text'])}</div>
+            <div class="dev-live-pill"><span class="live-dot"></span><span>Verified · {html.escape(facts['source'])}</span></div>
+          </div>
+        </div>
+        <div class="dev-photo-win">
+          {_img_or_grad(imgs[1], "full-cover", "s1-img")}
+        </div>
+      </div>
+    </div>
+    """
+
+    # Beat 3: Interactive 3-Step Feature / Architecture Explorer (live cursor steps through rows!)
+    rows = "".join(
+        f'<div class="dev-step-row" id="s2-row-{i}">'
+        f'  <span class="dev-step-num">0{i+1}</span>'
+        f'  <span class="dev-step-txt">{html.escape(txt)}</span>'
+        f"</div>"
+        for i, txt in enumerate(facts["bullets"])
+    )
+    tags_html = "".join(f'<span class="dev-topic-pill">#{html.escape(t)}</span>' for t in facts["tags"][:4])
+    s2 = f"""
+    <div class="sc-layer dev-dark-app" id="scene-2" style="opacity:0;">
+      <div class="dev-app-hdr">
+        <span class="tl-dots"><i class="r"></i><i class="y"></i><i class="g"></i></span>
+        <span class="dev-app-title">{html.escape(b)} · Deep Dive</span>
+        <span class="dev-live-badge">LIVE SPEC</span>
+      </div>
+      <div class="dev-app-body">
+        <div class="dev-steps-col">{rows}<div class="dev-tags-row">{tags_html}</div></div>
+        <div class="dev-side-thumb">{_img_or_grad(imgs[2], "full-cover", "s2-img")}</div>
+      </div>
+    </div>
+    """
+
+    # Beat 4: Dark Metric / Pricing Comparison Grid + Macro Spotlight Zoom
+    s3 = f"""
+    <div class="sc-layer dev-pricing" id="scene-3" style="opacity:0;">
+      <div class="dev-pr-hdr">
+        <span class="dev-pr-kicker">BY THE NUMBERS</span>
+        <span class="dev-pr-sub">{html.escape(_truncate(facts['stat_sub'], 72))}</span>
+      </div>
+      <div class="dev-pr-grid">
+        <div class="dev-pr-card" id="s3-left">
+          <div class="dev-pr-tier">{html.escape(facts['cmp_a_lbl'])}</div>
+          <div class="dev-pr-val muted">{html.escape(facts['cmp_a_val'])}</div>
+          <div class="dev-pr-bar"><i style="width:{facts['cmp_a_pct']}%;"></i></div>
+        </div>
+        <div class="dev-pr-card featured" id="s3-right">
+          <div class="dev-pr-tier accent">{html.escape(facts['cmp_b_lbl'])}</div>
+          <div class="dev-pr-val" id="s3-val">{html.escape(facts['cmp_b_val'])}</div>
+          <div class="dev-pr-bar accent"><i id="s3-bar-fill"></i></div>
+          <div class="dev-pr-note">✓ {html.escape(_truncate(facts['stat_sub'], 58))}</div>
+        </div>
+      </div>
+      <div class="dev-spotlight-mask" id="s3-vignette"></div>
+    </div>
+    """
+
+    # Beat 5: Clean Reality Check (The Upside vs The Catch)
+    s4 = f"""
+    <div class="sc-layer dev-dark-app" id="scene-4" style="opacity:0;">
+      <div class="dev-app-hdr">
+        <span class="tl-dots"><i class="r"></i><i class="y"></i><i class="g"></i></span>
+        <span class="dev-app-title">Reality Check</span>
+      </div>
+      <div class="dev-verdict-grid">
+        <div class="dev-v-card win">
+          <div class="dev-v-lbl win">● {html.escape(facts['upside_lbl'])}</div>
+          <p class="dev-v-txt">{html.escape(facts['upside_txt'])}</p>
+          <div class="dev-v-meter"><i class="win" id="s4-m1"></i></div>
+        </div>
+        <div class="dev-v-card catch">
+          <div class="dev-v-lbl catch">● {html.escape(facts['catch_lbl'])}</div>
+          <p class="dev-v-txt">{html.escape(facts['catch_txt'])}</p>
+          <div class="dev-v-meter"><i class="catch" id="s4-m2"></i></div>
+        </div>
+      </div>
+    </div>
+    """
+
+    # Beat 6: Clean Native Debate / Brand Lockup (Original to @thechronobyte — NOT an IG clone!)
+    s5 = f"""
+    <div class="sc-layer dev-closer" id="scene-5" style="opacity:0;">
+      {_img_or_grad(imgs[5], "sc-bg-cover blur-dim")}
+      <div class="dev-closer-inner">
+        <div class="dev-closer-kicker">YOUR TAKE</div>
+        <div class="dev-closer-q">{html.escape(facts['prompt_q'])}</div>
+        <div class="dev-vote-row">
+          <div class="dev-vote-pill a" id="s5-va">{html.escape(facts['opt_a'])}</div>
+          <div class="dev-vote-pill b" id="s5-vb">{html.escape(facts['opt_b'])}</div>
+        </div>
+        <div class="dev-brand-lockup">
+          <span class="lockup-dot"></span><span>{html.escape(handle)}</span>
+        </div>
+      </div>
+    </div>
+    """
+
+    scenes_joined = "\n".join([s0, s1, s2, s3, s4, s5])
+    device_shell = (
+        build_iphone_pro_html(scenes_joined, time_label="9:41")
+        if is_phone
+        else build_macbook_pro_html(scenes_joined, date_label=date_label)
+    )
+    return f'<div class="camera-stage"><div class="camera-rig" id="camera-rig">{device_shell}</div></div>'
+
+
+# ---------------------------------------------------------------------------
+# STAGE 3: SPEED BENCHMARK FILM (Inspired by "17x FASTER" kinetic tech reels!)
+# ---------------------------------------------------------------------------
+def _build_benchmark_stage_html(facts: dict[str, Any], *, handle: str) -> str:
+    imgs = facts["imgs"]
+    eyebrow = "UNCONFIRMED LEAK" if facts["is_rumor"] else f"{facts['source'].upper()} · {facts['brand'].upper()}"
+    b_rows = "".join(
+        f'<div class="bm-step" id="bm-st-{i}">'
+        f'  <span class="bm-num">0{i+1}</span><span class="bm-st-txt">{html.escape(txt)}</span>'
+        f"</div>"
+        for i, txt in enumerate(facts["bullets"])
+    )
+    return f"""
+    <div class="camera-stage">
+      <div class="free-camera-rig" id="camera-rig">
+        <!-- Beat 1: Giant Kinetic Headline + 3D Tilted Floating Hero Photo -->
+        <div class="free-scene" id="scene-0" style="opacity:1;">
+          <div class="bm-hero-card" id="bm-hero-card">
+            {_img_or_grad(imgs[0], "full-cover", "s0-img")}
+            <div class="bm-hero-overlay"></div>
+            <div class="bm-hero-badge">{html.escape(eyebrow)}</div>
+            <div class="bm-hero-stat-pill" id="s0-pop">{html.escape(facts['stat'])}</div>
+          </div>
+          <div class="bm-title-below" id="s0-title">{html.escape(facts['banner'])}</div>
+        </div>
+
+        <!-- Beat 2: Kinetic Before -> After Delta Slab + Unique Photo #2 -->
+        <div class="free-scene" id="scene-1" style="opacity:0;">
+          <div class="bm-glass-panel">
+            <div class="bm-kicker">{html.escape(facts['setup_label'])}</div>
+            <div class="bm-delta-row">
+              <span class="bm-old-val">{html.escape(facts['cmp_a_val'])}</span>
+              <span class="bm-arrow">→</span>
+              <span class="bm-new-val" id="bm-delta-hi">{html.escape(facts['cmp_b_val'])}</span>
+            </div>
+            <p class="bm-lead-txt">{html.escape(facts['setup_text'])}</p>
+            <div class="bm-strip-photo">{_img_or_grad(imgs[1], "full-cover", "s1-img")}</div>
+          </div>
+        </div>
+
+        <!-- Beat 3: Staggered Glowing Tech Spec Stack + Unique Photo #3 -->
+        <div class="free-scene" id="scene-2" style="opacity:0;">
+          <div class="bm-glass-panel">
+            <div class="bm-kicker">UNDER THE HOOD</div>
+            <div class="bm-steps-wrap">{b_rows}</div>
+            <div class="bm-strip-photo short">{_img_or_grad(imgs[2], "full-cover", "s2-img")}</div>
+          </div>
+        </div>
+
+        <!-- Beat 4: Full-Stage Racing Comparison Bars + Giant Glowing Metric -->
+        <div class="free-scene" id="scene-3" style="opacity:0;">
+          <div class="bm-glass-panel mega">
+            <div class="bm-kicker">HEAD-TO-HEAD SCALE</div>
+            <div class="bm-mega-num" id="s3-val">{html.escape(facts['stat'])}</div>
+            <div class="bm-bar-group">
+              <div class="bm-bar-hdr"><span>{html.escape(facts['cmp_a_lbl'])}</span><span>{html.escape(facts['cmp_a_val'])}</span></div>
+              <div class="bm-bar-track"><div class="bm-bar-fill dim" id="bm-bf-0"></div></div>
+            </div>
+            <div class="bm-bar-group">
+              <div class="bm-bar-hdr accent"><span>{html.escape(facts['cmp_b_lbl'])}</span><span>{html.escape(facts['cmp_b_val'])}</span></div>
+              <div class="bm-bar-track"><div class="bm-bar-fill glow" id="bm-bf-1"></div></div>
+            </div>
+            <p class="bm-foot">{html.escape(facts['stat_sub'])}</p>
+          </div>
+        </div>
+
+        <!-- Beat 5: Kinetic Trade-Off Split -->
+        <div class="free-scene" id="scene-4" style="opacity:0;">
+          <div class="bm-verdict-stack">
+            <div class="bm-v-box win" id="s4-p1">
+              <div class="bm-kicker">{html.escape(facts['upside_lbl'])}</div>
+              <div class="bm-v-txt">{html.escape(facts['upside_txt'])}</div>
+              <div class="bm-v-bar"><i class="win" id="s4-m1"></i></div>
+            </div>
+            <div class="bm-v-box catch" id="s4-p2">
+              <div class="bm-kicker amber">{html.escape(facts['catch_lbl'])}</div>
+              <div class="bm-v-txt">{html.escape(facts['catch_txt'])}</div>
+              <div class="bm-v-bar"><i class="catch" id="s4-m2"></i></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Beat 6: Clean Kinetic Debate Lockup -->
+        <div class="free-scene" id="scene-5" style="opacity:0;">
+          <div class="bm-glass-panel closer">
+            <div class="bm-kicker">WEIGH IN</div>
+            <div class="bm-closer-q">{html.escape(facts['prompt_q'])}</div>
+            <div class="bm-vote-grid">
+              <div class="dev-vote-pill a" id="s5-va">{html.escape(facts['opt_a'])}</div>
+              <div class="dev-vote-pill b" id="s5-vb">{html.escape(facts['opt_b'])}</div>
+            </div>
+            <div class="dev-brand-lockup"><span class="lockup-dot"></span><span>{html.escape(handle)}</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
     """
 
 
-def _render_odometer_stat_html(stat_text: str, beat_idx: int) -> tuple[str, list[dict[str, Any]]]:
-    """Build rolling vertical digit strips for numeric chars so GSAP rolls numbers like an odometer!"""
-    chars = list(stat_text)
-    parts: list[str] = []
-    rolls: list[dict[str, Any]] = []
-    d_idx = 0
-    for ch in chars:
-        if ch.isdigit():
-            target_d = int(ch)
-            strip_id = f"odo-{beat_idx}-{d_idx}"
-            digits_html = "".join(f'<span class="odo-d">{k}</span>' for k in range(10))
-            parts.append(f'<span class="odo-win"><span id="{strip_id}" class="odo-strip">{digits_html}</span></span>')
-            rolls.append({"id": strip_id, "digit": target_d, "order": d_idx})
-            d_idx += 1
-        else:
-            parts.append(f'<span class="odo-char">{html.escape(ch)}</span>')
-    return "".join(parts), rolls
-
-
-def _build_scene_html_and_meta(
-    beat_idx: int,
-    beat: dict[str, Any],
-    img_filename: str | None,
-    *,
-    is_rumor: bool,
-) -> tuple[str, dict[str, Any]]:
-    """Generate the animated visual context HTML inside the middle stage + GSAP animation metadata."""
-    scene = beat.get("visual_scene") if isinstance(beat.get("visual_scene"), dict) else {}
-    stype = str(scene.get("type") or "media_spotlight")
-    kicker = html.escape(str(beat.get("kicker") or "TECH").upper())
-    meta: dict[str, Any] = {"type": stype, "beat_idx": beat_idx}
-
-    if stype == "media_spotlight":
-        raw_hl = str(scene.get("headline") or beat.get("banner") or "")
-        hl_html = format_highlighted_text(raw_hl, highlight_class="hl")
-        badge = html.escape(str(scene.get("badge") or kicker))
-        callout = html.escape(str(scene.get("callout") or ""))
-        plain_len = len(raw_hl.replace("==", ""))
-        fsize = 62 if plain_len <= 36 else (52 if plain_len <= 56 else 44)
-        media_block = (
-            f'<div class="media-frame" id="b{beat_idx}-media">'
-            f'  <img class="media-img" id="b{beat_idx}-img" src="./{img_filename}" alt="" />'
-            f'  <div class="media-badge" id="b{beat_idx}-badge">{badge}</div>'
-            f"</div>"
-            if img_filename
-            else ""
-        )
-        callout_html = f'<p class="spot-callout" id="b{beat_idx}-sub">{callout}</p>' if (callout and not img_filename) else ""
-        markup = (
-            f'<div class="scene-wrap scene-spotlight">'
-            f"  {media_block}"
-            f'  <div class="stage-card spot-text-box" id="b{beat_idx}-card">'
-            f'    <div class="accent-bar" id="b{beat_idx}-bar"></div>'
-            f'    <h1 class="hook-h1" style="font-size:{fsize}px;">{hl_html}</h1>'
-            f"    {callout_html}"
-            f"  </div>"
-            f"</div>"
-        )
-        return markup, meta
-
-    if stype == "ui_simulation":
-        app_title = html.escape(str(scene.get("app_title") or "Settings"))
-        toggle_lbl = html.escape(str(scene.get("toggle_label") or "Feature Toggle"))
-        toggle_on = bool(scene.get("toggle_on", True))
-        st_before = html.escape(str(scene.get("status_before") or "BEFORE"))
-        st_after = html.escape(str(scene.get("status_after") or "UPDATED"))
-        summary = html.escape(str(scene.get("summary") or beat.get("chip_text") or ""))
-        meta["toggle_on"] = toggle_on
-        thumb_img = (
-            f'<div class="ui-thumb-wrap"><img class="ui-thumb" id="b{beat_idx}-img" src="./{img_filename}" alt="" /></div>'
-            if img_filename
-            else ""
-        )
-        markup = (
-            f'<div class="scene-wrap">'
-            f'  <div class="stage-card ui-card" id="b{beat_idx}-card">'
-            f'    <div class="micro-tag">{kicker}</div>'
-            f'    <div class="ui-window">'
-            f'      <div class="ui-topbar">'
-            f'        <span class="ui-dots"><i></i><i></i><i></i></span>'
-            f'        <span class="ui-app-name">{app_title}</span>'
-            f'        <span class="ui-pill-before" id="b{beat_idx}-st-before">{st_before}</span>'
-            f'        <span class="ui-pill-after" id="b{beat_idx}-st-after">{st_after}</span>'
-            f"      </div>"
-            f'      <div class="ui-row">'
-            f'        <div class="ui-toggle-lbl">{toggle_lbl}</div>'
-            f'        <div class="ui-switch" id="b{beat_idx}-sw-track">'
-            f'          <div class="ui-knob" id="b{beat_idx}-sw-knob"></div>'
-            f"        </div>"
-            f"      </div>"
-            f"      {thumb_img}"
-            f"    </div>"
-            f'    <p class="ui-summary" id="b{beat_idx}-sub">{summary}</p>'
-            f"  </div>"
-            f"</div>"
-        )
-        return markup, meta
-
-    if stype == "timeline_shift":
-        bl = html.escape(str(scene.get("before_label") or "BEFORE"))
-        bt = html.escape(str(scene.get("before_text") or ""))
-        nl = html.escape(str(scene.get("now_label") or "RIGHT NOW"))
-        nt = html.escape(str(scene.get("now_text") or beat.get("chip_text") or ""))
-        img_strip = (
-            f'<div class="tl-photo-wrap"><img class="tl-photo" id="b{beat_idx}-img" src="./{img_filename}" alt="" /></div>'
-            if img_filename
-            else ""
-        )
-        markup = (
-            f'<div class="scene-wrap">'
-            f'  <div class="stage-card tl-card" id="b{beat_idx}-card">'
-            f'    <div class="micro-tag">{kicker}</div>'
-            f'    <div class="tl-box tl-before" id="b{beat_idx}-tl1">'
-            f'      <div class="tl-lbl">{bl}</div><p class="tl-text">{bt}</p>'
-            f"    </div>"
-            f'    <svg class="tl-arrow-svg" viewBox="0 0 80 56" width="80" height="56">'
-            f'      <line id="b{beat_idx}-tl-line" x1="40" y1="4" x2="40" y2="42" stroke="var(--pop)" stroke-width="4" stroke-dasharray="42" stroke-dashoffset="42" stroke-linecap="round"/>'
-            f'      <polyline id="b{beat_idx}-tl-head" points="28,32 40,46 52,32" fill="none" stroke="var(--pop)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0"/>'
-            f"    </svg>"
-            f'    <div class="tl-box tl-now" id="b{beat_idx}-tl2">'
-            f'      <div class="tl-lbl accent">{nl}</div><p class="tl-text">{nt}</p>'
-            f"    </div>"
-            f"    {img_strip}"
-            f"  </div>"
-            f"</div>"
-        )
-        return markup, meta
-
-    if stype == "animated_flowchart":
-        title = html.escape(str(scene.get("title") or beat.get("title") or "HOW IT WORKS"))
-        steps = scene.get("steps") if isinstance(scene.get("steps"), list) else []
-        if not steps:
-            steps = [{"num": f"0{i}", "label": b} for i, b in enumerate(beat.get("bullets") or [], start=1)]
-        steps = steps[:3]
-        meta["step_count"] = len(steps)
-        nodes_html: list[str] = []
-        for si, st in enumerate(steps):
-            num = html.escape(str(st.get("num") or f"0{si+1}"))
-            lbl = html.escape(str(st.get("label") or ""))
-            nodes_html.append(
-                f'<div class="flow-box" id="b{beat_idx}-fn-{si}">'
-                f'  <div class="flow-badge">{num}</div>'
-                f'  <div class="flow-lbl">{lbl}</div>'
-                f"</div>"
-            )
-            if si < len(steps) - 1:
-                nodes_html.append(
-                    f'<svg class="flow-conn" viewBox="0 0 40 28" width="40" height="28">'
-                    f'  <line id="b{beat_idx}-fc-{si}" x1="20" y1="2" x2="20" y2="25" stroke="var(--pop)" stroke-width="3.5" stroke-dasharray="28" stroke-dashoffset="28" stroke-linecap="round"/>'
-                    f"</svg>"
-                )
-        bg_peek = (
-            f'<div class="flow-photo-wrap"><img class="flow-photo" id="b{beat_idx}-img" src="./{img_filename}" alt="" /></div>'
-            if img_filename
-            else ""
-        )
-        markup = (
-            f'<div class="scene-wrap">'
-            f'  <div class="stage-card flow-card" id="b{beat_idx}-card">'
-            f'    <div class="micro-tag">{title}</div>'
-            f'    <div class="flow-stack">{"".join(nodes_html)}</div>'
-            f"    {bg_peek}"
-            f"  </div>"
-            f"</div>"
-        )
-        return markup, meta
-
-    if stype == "animated_bar_chart":
-        title = html.escape(str(scene.get("title") or "SCALE COMPARISON"))
-        bars = scene.get("bars") if isinstance(scene.get("bars"), list) else []
-        footnote = html.escape(str(scene.get("footnote") or beat.get("sub_fact") or ""))
-        meta["bars"] = [{"idx": bi, "pct": int(b.get("pct") or 50)} for bi, b in enumerate(bars[:3])]
-        bars_html: list[str] = []
-        for bi, b in enumerate(bars[:3]):
-            lbl = html.escape(str(b.get("label") or ""))
-            disp = html.escape(str(b.get("display") or ""))
-            hi_cls = " highlight" if b.get("highlight") else ""
-            bars_html.append(
-                f'<div class="bar-row" id="b{beat_idx}-br-{bi}">'
-                f'  <div class="bar-head"><span class="bar-lbl">{lbl}</span><span class="bar-val{hi_cls}" id="b{beat_idx}-bv-{bi}">{disp}</span></div>'
-                f'  <div class="bar-track"><div class="bar-fill{hi_cls}" id="b{beat_idx}-bf-{bi}"></div></div>'
-                f"</div>"
-            )
-        markup = (
-            f'<div class="scene-wrap">'
-            f'  <div class="stage-card chart-card" id="b{beat_idx}-card">'
-            f'    <div class="micro-tag">{title}</div>'
-            f'    <div class="bars-wrap">{"".join(bars_html)}</div>'
-            f'    <p class="stat-sub" id="b{beat_idx}-sub">{footnote}</p>'
-            f"  </div>"
-            f"</div>"
-        )
-        return markup, meta
-
-    if stype == "stat_odometer":
-        stat_raw = str(scene.get("stat") or beat.get("stat") or "NEW")
-        stat_lbl = html.escape(str(scene.get("label") or beat.get("stat_label") or "KEY MILESTONE"))
-        sub_fact = html.escape(str(scene.get("sub_fact") or beat.get("sub_fact") or ""))
-        odo_html, rolls = _render_odometer_stat_html(stat_raw, beat_idx)
-        meta["rolls"] = rolls
-        s_px = 128 if len(stat_raw) <= 6 else (96 if len(stat_raw) <= 10 else 72)
-        meta["odo_px"] = s_px
-        markup = (
-            f'<div class="scene-wrap">'
-            f'  <div class="stage-card odo-card" id="b{beat_idx}-card">'
-            f'    <svg class="pulse-rings" viewBox="0 0 320 320" width="320" height="320">'
-            f'      <circle id="b{beat_idx}-ring1" cx="160" cy="160" r="68" fill="none" stroke="var(--pop)" stroke-width="2.5" opacity="0.45"/>'
-            f'      <circle id="b{beat_idx}-ring2" cx="160" cy="160" r="108" fill="none" stroke="var(--pop)" stroke-width="1.5" opacity="0.25"/>'
-            f"    </svg>"
-            f'    <div class="micro-tag">{kicker}</div>'
-            f'    <div class="stat-big" style="font-size:{s_px}px; --odo-h:{int(s_px * 1.08)}px;">{odo_html}</div>'
-            f'    <div class="stat-lbl">{stat_lbl}</div>'
-            f'    <p class="stat-sub" id="b{beat_idx}-sub">{sub_fact}</p>'
-            f"  </div>"
-            f"</div>"
-        )
-        return markup, meta
-
-    if stype == "versus_duel":
-        ll = html.escape(str(scene.get("left_label") or beat.get("left_label") or "THE UPSIDE"))
-        lt = html.escape(str(scene.get("left_text") or beat.get("left_text") or ""))
-        rl = html.escape(str(scene.get("right_label") or beat.get("right_label") or "THE CATCH"))
-        rt = html.escape(str(scene.get("right_text") or beat.get("right_text") or ""))
-        markup = (
-            f'<div class="scene-wrap">'
-            f'  <div class="stage-card duel-card" id="b{beat_idx}-card">'
-            f'    <div class="micro-tag">{kicker}</div>'
-            f'    <div class="duel-box win" id="b{beat_idx}-d1">'
-            f'      <div class="duel-hdr"><span class="duel-dot win"></span><span class="duel-lbl">{ll}</span></div>'
-            f'      <p class="duel-text">{lt}</p>'
-            f'      <div class="duel-meter"><div class="duel-meter-fill win" id="b{beat_idx}-dm1"></div></div>'
-            f"    </div>"
-            f'    <div class="duel-box catch" id="b{beat_idx}-d2">'
-            f'      <div class="duel-hdr"><span class="duel-dot catch"></span><span class="duel-lbl">{rl}</span></div>'
-            f'      <p class="duel-text">{rt}</p>'
-            f'      <div class="duel-meter"><div class="duel-meter-fill catch" id="b{beat_idx}-dm2"></div></div>'
-            f"    </div>"
-            f"  </div>"
-            f"</div>"
-        )
-        return markup, meta
-
-    # Default: interactive_closer
-    mode = str(scene.get("mode") or beat.get("mode") or "vote")
-    meta["mode"] = mode
-    if mode == "pause_specs" and (scene.get("specs") or beat.get("specs")):
-        specs = list(scene.get("specs") or beat.get("specs") or [])[:4]
-        meta["spec_count"] = len(specs)
-        p_title = html.escape(str(scene.get("pause_title") or beat.get("pause_title") or "⏸ PAUSE FOR FULL BRIEF"))
-        rows = "".join(
-            f'<div class="spec-row" id="b{beat_idx}-sp-{si}">'
-            f'  <div class="spec-k">{html.escape(str(s.get("k", "")))}</div>'
-            f'  <div class="spec-v">{html.escape(str(s.get("v", "")))}</div>'
-            f"</div>"
-            for si, s in enumerate(specs)
-        )
-        markup = (
-            f'<div class="scene-wrap">'
-            f'  <div class="stage-card pause-card" id="b{beat_idx}-card">'
-            f'    <div class="pause-head" id="b{beat_idx}-ph">{p_title}</div>'
-            f"    {rows}"
-            f"  </div>"
-            f"</div>"
-        )
-        return markup, meta
-
-    prompt_line = html.escape(str(scene.get("prompt_line") or beat.get("prompt_line") or "DROP YOUR VOTE"))
-    opt_a = html.escape(str(scene.get("option_a") or beat.get("option_a") or "BIG WIN 🔥"))
-    opt_b = html.escape(str(scene.get("option_b") or beat.get("option_b") or "EASY SKIP 💀"))
-    markup = (
-        f'<div class="scene-wrap">'
-        f'  <div class="stage-card vote-card" id="b{beat_idx}-card">'
-        f'    <div class="vote-title">{prompt_line}</div>'
-        f'    <div class="vote-options">'
-        f'      <div class="vote-btn a" id="b{beat_idx}-va">{opt_a}</div>'
-        f'      <div class="vote-btn b" id="b{beat_idx}-vb">{opt_b}</div>'
-        f"    </div>"
-        f"  </div>"
-        f"</div>"
+# ---------------------------------------------------------------------------
+# STAGE 4: SPATIAL ORBIT 3D (Layered 3D Glass Cards Flying in Z-Depth Parallax)
+# ---------------------------------------------------------------------------
+def _build_spatial_orbit_stage_html(facts: dict[str, Any], *, handle: str) -> str:
+    imgs = facts["imgs"]
+    chips = "".join(
+        f'<div class="sp-orbit-chip ch-{i}" id="sp-chip-{i}">{html.escape(t.upper())}</div>'
+        for i, t in enumerate(facts["tags"][:4])
     )
-    return markup, meta
+    cards3 = "".join(
+        f'<div class="sp-layer-card lc-{i}" id="sp-lc-{i}">'
+        f'  <span class="sp-lc-num">0{i+1}</span><span class="sp-lc-txt">{html.escape(txt)}</span>'
+        f"</div>"
+        for i, txt in enumerate(facts["bullets"])
+    )
+    return f"""
+    <div class="camera-stage">
+      <div class="free-camera-rig" id="camera-rig">
+        <!-- Beat 1: Central 3D Floating Hero Glass Frame + Orbiting Depth Chips -->
+        <div class="free-scene" id="scene-0" style="opacity:1;">
+          {chips}
+          <div class="sp-main-glass" id="sp-hero-frame">
+            {_img_or_grad(imgs[0], "full-cover", "s0-img")}
+            <div class="sp-glass-fade"></div>
+            <div class="sp-hero-cap">
+              <div class="sp-pill-badge">{html.escape(facts['brand'].upper())}</div>
+              <div class="sp-hero-txt" id="s0-title">{html.escape(facts['banner'])}</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Beat 2: Dual 3D Layered Photo + Context Parallax Cards -->
+        <div class="free-scene" id="scene-1" style="opacity:0;">
+          <div class="sp-back-photo" id="sp-p2-back">{_img_or_grad(imgs[1], "full-cover", "s1-img")}</div>
+          <div class="sp-front-card" id="sp-p2-front">
+            <div class="bm-kicker">{html.escape(facts['setup_label'])}</div>
+            <div class="sp-front-txt">{html.escape(facts['setup_text'])}</div>
+          </div>
+        </div>
+
+        <!-- Beat 3: Cascading 3D Depth Stack -->
+        <div class="free-scene" id="scene-2" style="opacity:0;">
+          <div class="sp-stack-wrap">{cards3}</div>
+        </div>
+
+        <!-- Beat 4: Floating 3D Holographic Stat Sphere + Orbiting Context -->
+        <div class="free-scene" id="scene-3" style="opacity:0;">
+          <div class="sp-stat-orb">
+            <div class="sp-orb-ring r1" id="sp-r1"></div>
+            <div class="sp-orb-ring r2" id="sp-r2"></div>
+            <div class="sp-orb-kicker">{html.escape(facts['stat_label'])}</div>
+            <div class="sp-orb-num" id="s3-val">{html.escape(facts['stat'])}</div>
+            <div class="sp-orb-sub">{html.escape(facts['stat_sub'])}</div>
+          </div>
+        </div>
+
+        <!-- Beat 5: Angled 3D Split Perspective Cards -->
+        <div class="free-scene" id="scene-4" style="opacity:0;">
+          <div class="bm-verdict-stack">
+            <div class="bm-v-box win tilted-l">
+              <div class="bm-kicker">{html.escape(facts['upside_lbl'])}</div>
+              <div class="bm-v-txt">{html.escape(facts['upside_txt'])}</div>
+              <div class="bm-v-bar"><i class="win" id="s4-m1"></i></div>
+            </div>
+            <div class="bm-v-box catch tilted-r">
+              <div class="bm-kicker amber">{html.escape(facts['catch_lbl'])}</div>
+              <div class="bm-v-txt">{html.escape(facts['catch_txt'])}</div>
+              <div class="bm-v-bar"><i class="catch" id="s4-m2"></i></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Beat 6: Spatial Glass Closer -->
+        <div class="free-scene" id="scene-5" style="opacity:0;">
+          <div class="bm-glass-panel closer">
+            <div class="bm-kicker">SOUND OFF</div>
+            <div class="bm-closer-q">{html.escape(facts['prompt_q'])}</div>
+            <div class="bm-vote-grid">
+              <div class="dev-vote-pill a" id="s5-va">{html.escape(facts['opt_a'])}</div>
+              <div class="dev-vote-pill b" id="s5-vb">{html.escape(facts['opt_b'])}</div>
+            </div>
+            <div class="dev-brand-lockup"><span class="lockup-dot"></span><span>{html.escape(handle)}</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+
+
+# ---------------------------------------------------------------------------
+# STAGE 5: EDITORIAL CINEMA ZOOM (Vox / Documentary Photo + Quote Highlighter)
+# ---------------------------------------------------------------------------
+def _build_editorial_stage_html(facts: dict[str, Any], *, handle: str) -> str:
+    imgs = facts["imgs"]
+    rumor_tag = "UNCONFIRMED RUMOR" if facts["is_rumor"] else f"REPORT · {facts['source'].upper()}"
+    nodes = "".join(
+        f'<div class="ed-node" id="ed-n-{i}">'
+        f'  <div class="ed-dot"></div>'
+        f'  <div class="ed-node-body"><span class="ed-node-k">POINT 0{i+1}</span><p>{html.escape(txt)}</p></div>'
+        f"</div>"
+        for i, txt in enumerate(facts["bullets"])
+    )
+    return f"""
+    <div class="camera-stage">
+      <div class="ed-camera-rig" id="camera-rig">
+        <!-- Beat 1: Full-Bleed Cinema Photo Push-In + Editorial Lower-Third Masthead -->
+        <div class="ed-scene" id="scene-0" style="opacity:1;">
+          {_img_or_grad(imgs[0], "ed-full-bg", "s0-img")}
+          <div class="ed-grad-scrim"></div>
+          <div class="ed-lower-box">
+            <div class="ed-rule" id="ed-rule-0"></div>
+            <div class="ed-kicker">{html.escape(rumor_tag)}</div>
+            <div class="ed-headline" id="s0-title">{html.escape(facts['banner'])}</div>
+          </div>
+        </div>
+
+        <!-- Beat 2: Animated Article Excerpt Card with Glowing Marker Highlighter Sweep! -->
+        <div class="ed-scene" id="scene-1" style="opacity:0;">
+          {_img_or_grad(imgs[1], "ed-full-bg dark-blur", "s1-img")}
+          <div class="ed-paper-cutout" id="ed-paper">
+            <div class="ed-paper-src">{html.escape(facts['source'].upper())} · VERIFIED BRIEF</div>
+            <p class="ed-paper-quote">
+              <span class="ed-hi-wrap"><span class="ed-hi-sweep" id="ed-hi-sweep"></span><span class="ed-hi-txt">{html.escape(facts['setup_text'])}</span></span>
+            </p>
+          </div>
+        </div>
+
+        <!-- Beat 3: Documentary Vertical Timeline Line + Staggered Fact Nodes -->
+        <div class="ed-scene" id="scene-2" style="opacity:0;">
+          {_img_or_grad(imgs[2], "ed-full-bg dark-blur", "s2-img")}
+          <div class="ed-timeline-card">
+            <div class="ed-kicker">KEY FINDINGS</div>
+            <div class="ed-tl-wrap">
+              <div class="ed-tl-spine" id="ed-spine"></div>
+              {nodes}
+            </div>
+          </div>
+        </div>
+
+        <!-- Beat 4: Editorial Giant Pull-Stat over Darkened Photo -->
+        <div class="ed-scene" id="scene-3" style="opacity:0;">
+          {_img_or_grad(imgs[3], "ed-full-bg dark-blur", "s3-img")}
+          <div class="ed-stat-frame">
+            <div class="ed-kicker">{html.escape(facts['stat_label'])}</div>
+            <div class="ed-big-stat" id="s3-val">{html.escape(facts['stat'])}</div>
+            <p class="ed-stat-sub">{html.escape(facts['stat_sub'])}</p>
+          </div>
+        </div>
+
+        <!-- Beat 5: Balanced Two-Column Editorial Assessment -->
+        <div class="ed-scene" id="scene-4" style="opacity:0;">
+          {_img_or_grad(imgs[4], "ed-full-bg dark-blur", "s4-img")}
+          <div class="ed-verdict-wrap">
+            <div class="bm-v-box win">
+              <div class="bm-kicker">{html.escape(facts['upside_lbl'])}</div>
+              <div class="bm-v-txt">{html.escape(facts['upside_txt'])}</div>
+              <div class="bm-v-bar"><i class="win" id="s4-m1"></i></div>
+            </div>
+            <div class="bm-v-box catch">
+              <div class="bm-kicker amber">{html.escape(facts['catch_lbl'])}</div>
+              <div class="bm-v-txt">{html.escape(facts['catch_txt'])}</div>
+              <div class="bm-v-bar"><i class="catch" id="s4-m2"></i></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Beat 6: Clean Editorial Sign-Off & Vote -->
+        <div class="ed-scene" id="scene-5" style="opacity:0;">
+          {_img_or_grad(imgs[5], "ed-full-bg dark-blur")}
+          <div class="ed-closer-wrap">
+            <div class="ed-kicker">JOIN THE CONVERSATION</div>
+            <div class="bm-closer-q">{html.escape(facts['prompt_q'])}</div>
+            <div class="bm-vote-grid">
+              <div class="dev-vote-pill a" id="s5-va">{html.escape(facts['opt_a'])}</div>
+              <div class="dev-vote-pill b" id="s5-vb">{html.escape(facts['opt_b'])}</div>
+            </div>
+            <div class="dev-brand-lockup"><span class="lockup-dot"></span><span>{html.escape(handle)}</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
 
 
 def build_hyperframes_project(
@@ -435,14 +790,13 @@ def build_hyperframes_project(
     palette: dict,
     beat_windows: list[tuple[float, float]],
     word_timings: list[dict[str, Any]],
-    viseme_cues: list[dict[str, Any]],
     total_duration: float,
     beat_image_files: list[str | None],
     studio_dir: Path | None = None,
     handle: str = "@thechronobyte",
     allow_remote_fonts: bool = True,
 ) -> Path:
-    """Write a complete self-contained HyperFrames composition directory (`index.html` + `gsap.min.js`)."""
+    """Write a complete self-contained HyperFrames multi-style 3D cinema Reel project."""
     project_dir.mkdir(parents=True, exist_ok=True)
     studio = studio_dir or find_hyperframes_studio_dir()
     if studio is not None:
@@ -450,113 +804,50 @@ def build_hyperframes_project(
         if gsap_src.is_file():
             shutil.copy2(gsap_src, project_dir / "gsap.min.js")
 
-    template = str(reel_script.get("template") or "studio_glass").strip().lower()
-    if template not in REEL_TEMPLATES:
-        template = "studio_glass"
     tokens = derive_css_tokens(palette, "pubity_flash")
-    deep = tuple(int(v) for v in palette.get("deep", (11, 13, 22)))
-    wash = tuple(int(v) for v in palette.get("wash", (56, 128, 240)))
-    is_rumor = bool(topic.get("is_rumor"))
+    style = pick_cinema_style(topic, reel_script)
     beats = list(reel_script.get("beats") or [])[: len(beat_windows)]
+    facts = _story_facts(topic, beats, beat_image_files)
 
-    # Build animated scene layers for all beats
-    scene_blocks: list[str] = []
-    beat_configs: list[dict[str, Any]] = []
-    for idx, (beat, (t_start, t_end)) in enumerate(zip(beats, beat_windows)):
-        img_f = beat_image_files[idx] if idx < len(beat_image_files) else None
-        s_html, s_meta = _build_scene_html_and_meta(idx, beat, img_f, is_rumor=is_rumor)
-        bg_layer = (
-            f'<img class="beat-bg-img" src="./{img_f}" alt="" />'
-            if img_f
-            else f'<div class="beat-bg-geo geo-{idx % 6}"></div>'
-        )
-        kicker_txt = str(beat.get("kicker") or topic.get("topic_tag") or "TECH").upper()
-        scene_blocks.append(
-            f'<div class="beat-layer" id="beat-{idx}" style="opacity:{1 if idx == 0 else 0};">'
-            f'  <div class="beat-bg">{bg_layer}<div class="beat-bg-scrim"></div></div>'
-            f'  <div class="middle-stage">{s_html}</div>'
-            f"</div>"
-        )
-        emotion = str(beat.get("emotion") or "explaining")
-        beat_configs.append({
-            "idx": idx,
-            "start": round(float(t_start), 3),
-            "end": round(float(t_end), 3),
-            "kicker": kicker_txt,
-            "rumor_pill": bool(is_rumor and idx == 0),
-            "emotion": emotion,
-            "arm": _EMOTION_TO_ARM.get(emotion, "arm-open"),
-            "cue_label": _BEAT_CUE_LABELS.get(str(beat.get("kind") or ""), "WATCH CLOSELY ↑"),
-            "meta": s_meta,
-        })
+    pub_dt = topic.get("published")
+    date_label = pub_dt.strftime("%a %b %d  9:41 AM") if isinstance(pub_dt, datetime) else "Fri Dec 19  9:41 AM"
 
-    # Pre-build crisp bottom CC phrase DOM elements so GSAP switches them deterministically on any seek!
-    phrases = _group_cc_phrases(word_timings)
-    upper_cc = template in {"bold_flash", "swiss_brutalist", "cyber_hud"}
-    cc_blocks: list[str] = []
-    cc_timeline: list[dict[str, Any]] = []
-    for p_idx, phrase in enumerate(phrases):
-        p_start = float(phrase[0]["start"])
-        p_end = float(phrase[-1]["end"])
-        words_html: list[str] = []
-        word_events: list[dict[str, Any]] = []
-        phrase_chars = sum(len(str(w.get("word") or "")) + 1 for w in phrase)
-        word_px = 40 if phrase_chars <= 21 else (34 if phrase_chars <= 27 else 29)
-        for w_idx, w_item in enumerate(phrase):
-            w_txt = str(w_item["word"]).upper() if upper_cc else str(w_item["word"])
-            w_id = f"ccw-{p_idx}-{w_idx}"
-            words_html.append(
-                f'<span class="cc-word" id="{w_id}" style="font-size:{word_px}px;">{html.escape(w_txt)}</span>'
-            )
-            ws = float(w_item["start"])
-            we = float(w_item["end"])
-            if w_idx + 1 < len(phrase):
-                nxt = float(phrase[w_idx + 1]["start"])
-                if nxt > ws + 0.05:
-                    we = min(total_duration, nxt)
-            word_events.append({"id": w_id, "start": round(ws, 3), "end": round(we, 3)})
-        cc_blocks.append(f'<div class="cc-phrase" id="ccp-{p_idx}"><div class="cc-bar">{"".join(words_html)}</div></div>')
-        cc_timeline.append({
-            "id": f"ccp-{p_idx}",
-            "start": round(p_start, 3),
-            "end": round(min(total_duration, p_end + 0.14), 3),
-            "words": word_events,
-        })
+    if style == "keynote_3d_device":
+        stage_html = _build_device_stage_html(facts, is_phone=False, handle=handle, date_label=date_label)
+        rig_pos_css = "top: 560px; left: 50px;"
+    elif style == "mobile_spotlight_3d":
+        stage_html = _build_device_stage_html(facts, is_phone=True, handle=handle, date_label=date_label)
+        rig_pos_css = "top: 470px; left: 275px;"
+    elif style == "speed_benchmark_film":
+        stage_html = _build_benchmark_stage_html(facts, handle=handle)
+        rig_pos_css = "top: 465px; left: 68px; width: 944px; height: 1060px;"
+    elif style == "spatial_orbit_3d":
+        stage_html = _build_spatial_orbit_stage_html(facts, handle=handle)
+        rig_pos_css = "top: 465px; left: 68px; width: 944px; height: 1060px;"
+    else:
+        stage_html = _build_editorial_stage_html(facts, handle=handle)
+        rig_pos_css = "inset: 0;"
 
-    # Pre-build per-beat header pills & host cue labels so GSAP toggles them deterministically (zero textContent drift!)
-    pill_blocks = []
-    cue_blocks = []
-    for b in beat_configs:
-        bi = b["idx"]
-        p_cls = "pill rumor" if b["rumor_pill"] else "pill"
-        p_disp = "inline-flex" if bi == 0 else "none"
-        c_disp = "block" if bi == 0 else "none"
-        pill_blocks.append(
-            f'<div id="top-pill-{bi}" class="{p_cls}" style="display:{p_disp};">'
-            f'<span class="dot"></span><span>{html.escape(b["kicker"])}</span></div>'
-        )
-        cue_blocks.append(
-            f'<div id="host-cue-{bi}" class="host-cue-line" style="display:{c_disp};">'
-            f'{html.escape(b["cue_label"])}</div>'
-        )
+    cap_phrases = _group_kinetic_caption_phrases(word_timings, total_duration, beat_windows=beat_windows)
+    captions_html = _render_captions_html(cap_phrases, style)
 
-    # 12 equalizer bars next to Byte host
-    eq_bars = "".join(f'<span class="eq-bar" id="eq-{i}"></span>' for i in range(12))
+    beat_times = [
+        {"idx": i, "start": round(float(s), 3), "end": round(float(e), 3)}
+        for i, (s, e) in enumerate(beat_windows)
+    ]
 
-    # Pack timeline payload safely into JSON for GSAP builder (concrete hex tokens for GSAP color tweens)
-    timeline_payload = {
+    payload = {
         "duration": round(float(total_duration), 3),
-        "beats": beat_configs,
-        "visemes": viseme_cues,
-        "cc": cc_timeline,
-        "template": template,
+        "style": style,
+        "beats": beat_times,
+        "captions": cap_phrases,
         "pop": tokens["pop"],
         "onPop": tokens["on_pop"],
+        "cmpAPct": facts["cmp_a_pct"] / 100.0,
+        "cmpBPct": facts["cmp_b_pct"] / 100.0,
     }
-    safe_json = json.dumps(timeline_payload, ensure_ascii=False).replace("</", "<\\/")
+    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
     font_link = f'<link rel="stylesheet" href="{GOOGLE_FONTS_LINK}" />' if allow_remote_fonts else ""
-    host_svg = build_host_character_svg()
-    theme_css = _theme_override_css(template)
 
     doc = f"""<!DOCTYPE html>
 <html lang="en">
@@ -570,17 +861,16 @@ def build_hyperframes_project(
     --pop-rgb: {tokens['pop_rgb']};
     --on-pop: {tokens['on_pop']};
     --wash-rgb: {tokens['wash_rgb']};
-    --deep: rgb({deep[0]}, {deep[1]}, {deep[2]});
-    --wash: rgb({wash[0]}, {wash[1]}, {wash[2]});
+    --figma-blue: #3b82f6;
   }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
     width: {REEL_WIDTH}px;
     height: {REEL_HEIGHT}px;
     overflow: hidden;
-    background: var(--deep);
+    background: #06070b;
     color: #ffffff;
-    font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     -webkit-font-smoothing: antialiased;
   }}
   #root {{
@@ -588,578 +878,401 @@ def build_hyperframes_project(
     width: {REEL_WIDTH}px;
     height: {REEL_HEIGHT}px;
     overflow: hidden;
-    background: var(--deep);
+    background: radial-gradient(circle at 50% 48%, #10131d 0%, #07080d 55%, #040508 100%);
   }}
 
-  /* Animated Beat Layers */
-  .beat-layer {{
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-  }}
-  .beat-bg {{
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-  }}
-  .beat-bg-img {{
-    position: absolute;
-    inset: -40px;
-    width: calc(100% + 80px);
-    height: calc(100% + 80px);
-    object-fit: cover;
-    filter: blur(36px) brightness(0.32) saturate(1.15);
-    transform: scale(1.06);
-  }}
-  .beat-bg-geo {{
-    position: absolute;
-    inset: 0;
-  }}
-  .geo-0 {{ background: radial-gradient(circle at 20% 28%, rgba(var(--pop-rgb), 0.30), transparent 54%), radial-gradient(circle at 82% 76%, rgba(var(--wash-rgb), 0.28), transparent 56%), var(--deep); }}
-  .geo-1 {{ background: radial-gradient(circle at 78% 24%, rgba(var(--wash-rgb), 0.32), transparent 52%), radial-gradient(circle at 22% 72%, rgba(var(--pop-rgb), 0.25), transparent 54%), var(--deep); }}
-  .geo-2 {{ background: radial-gradient(circle at 50% 44%, rgba(var(--pop-rgb), 0.28), transparent 50%), linear-gradient(150deg, rgba(var(--wash-rgb), 0.22), var(--deep) 70%); }}
-  .geo-3 {{ background: radial-gradient(circle at 30% 60%, rgba(var(--pop-rgb), 0.34), transparent 52%), radial-gradient(circle at 80% 30%, rgba(var(--wash-rgb), 0.24), transparent 50%), var(--deep); }}
-  .geo-4 {{ background: linear-gradient(125deg, rgba(var(--pop-rgb), 0.20) 0%, var(--deep) 48%, rgba(var(--wash-rgb), 0.24) 100%); }}
-  .geo-5 {{ background: radial-gradient(circle at 50% 50%, rgba(var(--pop-rgb), 0.32), rgba(var(--wash-rgb), 0.16) 45%, var(--deep) 78%); }}
-  .beat-bg-scrim {{
-    position: absolute;
-    inset: 0;
-    background:
-      radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px),
-      linear-gradient(180deg, rgba(6,8,14,0.82) 0%, rgba(6,8,14,0.18) 26%, rgba(6,8,14,0.22) 66%, rgba(6,8,14,0.92) 100%);
-    background-size: 32px 32px, 100% 100%;
+  /* Studio Architectural Arc Rings + Story-Tinted Volumetric Backlight */
+  .studio-arcs {{ position: absolute; inset: 0; pointer-events: none; z-index: 1; }}
+  .studio-glow {{
+    position: absolute; top: 440px; left: 80px; width: 920px; height: 820px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(var(--pop-rgb), 0.22) 0%, rgba(var(--wash-rgb), 0.09) 44%, transparent 72%);
+    z-index: 2; pointer-events: none;
   }}
 
-  /* Top Safe Strip (y: 194..276 — inside IG Reels Safe Zone) */
-  .progress-track {{
+  /* Top-Floating Mixed-Weight Captions (Figma Handles / Glow / Editorial Mark) */
+  .top-captions {{
     position: absolute;
-    top: 194px;
-    left: 56px;
-    width: 968px;
-    height: 7px;
-    border-radius: 99px;
-    background: rgba(255, 255, 255, 0.20);
-    overflow: hidden;
-    z-index: 40;
+    top: 215px; left: 64px; right: 64px; height: 220px;
+    z-index: 95; pointer-events: none;
   }}
-  #progress-fill {{
-    width: 100%;
-    height: 100%;
-    background: var(--pop);
-    transform-origin: left center;
-    transform: scaleX(0);
-    box-shadow: 0 0 14px var(--pop);
-  }}
-  .safe-top {{
-    position: absolute;
-    top: 222px;
-    left: 56px;
-    right: 56px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    z-index: 40;
-  }}
-  .pill {{
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    padding: 10px 22px;
-    border-radius: 999px;
-    background: rgba(12, 14, 22, 0.80);
-    border: 1.5px solid rgba(255, 255, 255, 0.22);
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 20px;
-    font-weight: 700;
-    letter-spacing: 0.11em;
-    text-transform: uppercase;
-    color: #ffffff;
-  }}
-  .pill .dot {{
-    width: 10px; height: 10px; border-radius: 50%;
-    background: var(--pop);
-    box-shadow: 0 0 12px var(--pop);
-  }}
-  .pill.rumor {{ background: var(--pop); color: var(--on-pop); border-color: transparent; }}
-  .pill.rumor .dot {{ background: var(--on-pop); box-shadow: none; }}
-  .handle-chip {{
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 18px;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.88);
-    padding: 9px 18px;
-    border-radius: 999px;
-    background: rgba(10, 12, 18, 0.68);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-  }}
-
-  /* MIDDLE VISUAL EXPLAINER STAGE (y: 298..1055 — dead center, clears right IG icons!) */
-  .middle-stage {{
-    position: absolute;
-    top: 298px;
-    left: 56px;
-    right: 112px;
-    height: 755px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 20;
-  }}
-  .scene-wrap {{
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-  }}
-  .stage-card {{
-    position: relative;
-    width: 100%;
-    padding: 28px 32px;
-    overflow: hidden;
-  }}
-  .micro-tag {{
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 16px;
-    font-weight: 700;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--pop);
-    margin-bottom: 14px;
-  }}
-  .hl {{
-    color: var(--pop);
-    text-shadow: 0 0 24px rgba(var(--pop-rgb), 0.45);
-  }}
-
-  /* Scene 1: Media Spotlight */
-  .media-frame {{
-    position: relative;
-    width: 100%;
-    height: 410px;
-    border-radius: 22px;
-    overflow: hidden;
-    border: 2px solid rgba(var(--pop-rgb), 0.55);
-    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65);
-  }}
-  .media-img {{
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }}
-  .media-badge {{
-    position: absolute;
-    top: 18px;
-    left: 18px;
-    padding: 8px 16px;
-    border-radius: 99px;
-    background: var(--pop);
-    color: var(--on-pop);
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 15px;
-    font-weight: 800;
-    letter-spacing: 0.10em;
-  }}
-  .accent-bar {{
-    width: 72px;
-    height: 6px;
-    border-radius: 4px;
-    background: var(--pop);
-    margin-bottom: 14px;
-    transform-origin: left center;
-  }}
-  .hook-h1 {{
-    line-height: 1.15;
-    color: #ffffff;
-  }}
-  .spot-callout {{
-    margin-top: 14px;
-    font-size: 25px;
-    line-height: 1.32;
-    color: rgba(240, 243, 250, 0.88);
-  }}
-
-  /* Scene 2A: Animated UI Simulation */
-  .ui-window {{
-    background: rgba(18, 22, 34, 0.92);
-    border: 1.5px solid rgba(255, 255, 255, 0.16);
-    border-radius: 18px;
-    padding: 18px 22px;
-    margin-bottom: 18px;
-  }}
-  .ui-topbar {{
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-    margin-bottom: 18px;
-    position: relative;
-  }}
-  .ui-dots {{ display: inline-flex; gap: 7px; }}
-  .ui-dots i {{ width: 11px; height: 11px; border-radius: 50%; background: rgba(255,255,255,0.28); display: block; }}
-  .ui-dots i:first-child {{ background: #ff5f56; }}
-  .ui-dots i:nth-child(2) {{ background: #ffbd2e; }}
-  .ui-dots i:nth-child(3) {{ background: #27c93f; }}
-  .ui-app-name {{
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 16px;
-    font-weight: 700;
-    color: rgba(255, 255, 255, 0.84);
-  }}
-  .ui-pill-before, .ui-pill-after {{
-    position: absolute;
-    right: 0;
-    padding: 5px 12px;
-    border-radius: 99px;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-  }}
-  .ui-pill-before {{ background: rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.78); }}
-  .ui-pill-after {{ background: var(--pop); color: var(--on-pop); opacity: 0; }}
-  .ui-row {{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 18px;
-  }}
-  .ui-toggle-lbl {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 27px;
-    font-weight: 700;
-    line-height: 1.24;
-    color: #ffffff;
-  }}
-  .ui-switch {{
-    flex: 0 0 96px;
-    height: 52px;
-    border-radius: 99px;
-    background: rgba(255, 255, 255, 0.18);
-    padding: 5px;
-    display: flex;
-    align-items: center;
-  }}
-  .ui-knob {{
-    width: 42px;
-    height: 42px;
-    border-radius: 50%;
-    background: #ffffff;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
-  }}
-  .ui-thumb-wrap {{
-    margin-top: 16px;
-    height: 215px;
-    border-radius: 12px;
-    overflow: hidden;
-    border: 1px solid rgba(255,255,255,0.12);
-  }}
-  .ui-thumb {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
-  .ui-summary {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 27px;
-    font-weight: 600;
-    line-height: 1.28;
-    color: rgba(242, 244, 252, 0.94);
-  }}
-
-  /* Scene 2B: Timeline Shift */
-  .tl-box {{
-    padding: 20px 24px;
-    border-radius: 16px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1.5px solid rgba(255, 255, 255, 0.15);
-  }}
-  .tl-now {{
-    background: linear-gradient(135deg, rgba(var(--pop-rgb), 0.25), rgba(14, 18, 28, 0.90));
-    border-color: var(--pop);
-  }}
-  .tl-lbl {{
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 14px;
-    font-weight: 700;
-    letter-spacing: 0.12em;
-    color: rgba(255, 255, 255, 0.68);
-    margin-bottom: 8px;
-  }}
-  .tl-lbl.accent {{ color: var(--pop); }}
-  .tl-text {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 28px;
-    font-weight: 700;
-    line-height: 1.24;
-    color: #ffffff;
-  }}
-  .tl-arrow-svg {{ display: block; margin: 4px auto; }}
-  .tl-photo-wrap {{ margin-top: 16px; height: 225px; border-radius: 14px; overflow: hidden; }}
-  .tl-photo {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
-
-  /* Scene 3: Self-Drawing Animated Flowchart */
-  .flow-stack {{ display: flex; flex-direction: column; align-items: stretch; }}
-  .flow-box {{
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 16px 20px;
-    border-radius: 16px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1.5px solid rgba(var(--pop-rgb), 0.36);
-  }}
-  .flow-badge {{
-    flex: 0 0 44px;
-    height: 44px;
-    border-radius: 12px;
-    background: var(--pop);
-    color: var(--on-pop);
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 18px;
-    font-weight: 800;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }}
-  .flow-lbl {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 25px;
-    font-weight: 600;
-    line-height: 1.24;
-    color: #ffffff;
-  }}
-  .flow-conn {{ display: block; margin: 0 0 0 22px; }}
-  .flow-photo-wrap {{ margin-top: 14px; height: 175px; border-radius: 14px; overflow: hidden; }}
-  .flow-photo {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
-
-  /* Scene 4A: Animated Comparison Bar Chart */
-  .bars-wrap {{ display: flex; flex-direction: column; gap: 22px; margin: 10px 0 22px 0; }}
-  .bar-head {{ display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }}
-  .bar-lbl {{ font-family: 'Space Grotesk', sans-serif; font-size: 24px; font-weight: 700; letter-spacing: 0.06em; color: rgba(255,255,255,0.88); }}
-  .bar-val {{ font-family: 'Anton', 'Space Grotesk', sans-serif; font-size: 40px; color: #ffffff; }}
-  .bar-val.highlight {{ color: var(--pop); }}
-  .bar-track {{
-    width: 100%;
-    height: 36px;
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.12);
-    overflow: hidden;
-  }}
-  .bar-fill {{
-    width: 100%;
-    height: 100%;
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.42);
-    transform-origin: left center;
-    transform: scaleX(0);
-  }}
-  .bar-fill.highlight {{
-    background: linear-gradient(90deg, var(--pop), var(--wash));
-    box-shadow: 0 0 24px rgba(var(--pop-rgb), 0.55);
-  }}
-
-  /* Scene 4B: Kinetic Odometer Stat */
-  .odo-card {{ text-align: left; min-height: 410px; display: flex; flex-direction: column; justify-content: center; }}
-  .pulse-rings {{ position: absolute; right: -40px; top: -20px; pointer-events: none; }}
-  .stat-big {{
-    font-family: 'Anton', 'Space Grotesk', sans-serif;
-    line-height: var(--odo-h, 120px);
-    color: var(--pop);
-    text-shadow: 0 10px 36px rgba(var(--pop-rgb), 0.42);
-    display: inline-flex;
-    align-items: center;
-    margin: 6px 0 12px 0;
-  }}
-  .odo-win {{
-    display: inline-block;
-    height: var(--odo-h, 120px);
-    overflow: hidden;
-    vertical-align: top;
-  }}
-  .odo-strip {{ display: flex; flex-direction: column; }}
-  .odo-d {{ display: block; height: var(--odo-h, 120px); line-height: var(--odo-h, 120px); }}
-  .odo-char {{ display: inline-block; height: var(--odo-h, 120px); line-height: var(--odo-h, 120px); }}
-  .stat-lbl {{ font-family: 'Space Grotesk', sans-serif; font-size: 25px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #ffffff; margin-bottom: 12px; }}
-  .stat-sub {{ font-size: 26px; font-weight: 500; line-height: 1.32; color: rgba(238, 240, 248, 0.90); }}
-
-  /* Scene 5: Animated Versus Duel */
-  .duel-box {{
-    padding: 20px 24px;
-    border-radius: 18px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1.5px solid rgba(255, 255, 255, 0.14);
-    margin-bottom: 16px;
-  }}
-  .duel-box:last-child {{ margin-bottom: 0; }}
-  .duel-box.win {{ border-color: rgba(var(--pop-rgb), 0.65); background: linear-gradient(135deg, rgba(var(--pop-rgb), 0.22), rgba(10,13,20,0.86)); }}
-  .duel-hdr {{ display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }}
-  .duel-dot {{ width: 11px; height: 11px; border-radius: 50%; }}
-  .duel-dot.win {{ background: var(--pop); box-shadow: 0 0 10px var(--pop); }}
-  .duel-dot.catch {{ background: #ff9f43; box-shadow: 0 0 10px #ff9f43; }}
-  .duel-lbl {{ font-family: 'JetBrains Mono', monospace; font-size: 16px; font-weight: 700; letter-spacing: 0.12em; color: var(--pop); }}
-  .duel-box.catch .duel-lbl {{ color: #ffbe76; }}
-  .duel-text {{ font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 700; line-height: 1.25; color: #ffffff; margin-bottom: 12px; }}
-  .duel-meter {{ width: 100%; height: 10px; border-radius: 99px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }}
-  .duel-meter-fill {{ width: 100%; height: 100%; transform-origin: left center; transform: scaleX(0); border-radius: 99px; }}
-  .duel-meter-fill.win {{ background: var(--pop); }}
-  .duel-meter-fill.catch {{ background: #ff9f43; }}
-
-  /* Scene 6: Interactive Closer */
-  .vote-card {{ text-align: center; padding: 38px 32px; }}
-  .vote-title {{ font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; letter-spacing: 0.09em; color: var(--pop); margin-bottom: 26px; }}
-  .vote-options {{ display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }}
-  .vote-btn {{ padding: 28px 16px; border-radius: 18px; font-family: 'Space Grotesk', sans-serif; font-size: 32px; font-weight: 800; }}
-  .vote-btn.a {{ background: var(--pop); color: var(--on-pop); }}
-  .vote-btn.b {{ background: rgba(255, 255, 255, 0.12); color: #ffffff; border: 1.5px solid rgba(255, 255, 255, 0.28); }}
-  .pause-head {{ font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 800; color: var(--pop); letter-spacing: 0.08em; margin-bottom: 16px; }}
-  .spec-row {{ padding: 13px 0; border-top: 1px solid rgba(255, 255, 255, 0.14); }}
-  .spec-k {{ font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 700; color: var(--pop); letter-spacing: 0.12em; margin-bottom: 5px; }}
-  .spec-v {{ font-size: 25px; font-weight: 600; line-height: 1.24; color: #ffffff; }}
-
-  /* TALKING HOST CHARACTER DOCK (y: 1052..1364 — lower-middle left, clearing IG right buttons!) */
-  .host-dock {{
-    position: absolute;
-    top: 1052px;
-    left: 44px;
-    right: 116px;
-    height: 312px;
-    display: flex;
-    align-items: flex-end;
-    gap: 18px;
-    z-index: 35;
-  }}
-  .host-avatar-wrap {{
-    flex: 0 0 296px;
-    height: 312px;
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-  }}
-  .host-telemetry {{
-    flex: 1;
-    margin-bottom: 24px;
-    padding: 18px 22px;
-    border-radius: 20px;
-    background: rgba(10, 13, 22, 0.80);
-    border: 1.5px solid rgba(var(--pop-rgb), 0.45);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48);
-  }}
-  .host-name-row {{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 10px;
-  }}
-  .host-name {{
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 15px;
-    font-weight: 700;
-    letter-spacing: 0.12em;
-    color: var(--pop);
-  }}
-  .live-dot {{
-    width: 9px; height: 9px; border-radius: 50%;
-    background: var(--pop);
-    box-shadow: 0 0 10px var(--pop);
-  }}
-  .eq-wrap {{
-    display: inline-flex;
-    align-items: flex-end;
-    gap: 5px;
-    height: 30px;
-  }}
-  .eq-bar {{
-    width: 5px;
-    height: 28px;
-    border-radius: 3px;
-    background: var(--pop);
-    box-shadow: 0 0 8px rgba(var(--pop-rgb), 0.55);
-    transform-origin: bottom center;
-    transform: scaleY(0.22);
-  }}
-  .host-cue-line {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 24px;
-    font-weight: 700;
-    color: #ffffff;
-    letter-spacing: 0.02em;
-  }}
-
-  /* BOTTOM CLOSED CAPTIONS (y: 1392..1537 — anchored cleanly at bottom above IG bar!) */
-  .cc-stage {{
-    position: absolute;
-    top: 1392px;
-    left: 56px;
-    width: 890px;
-    height: 145px;
-    z-index: 45;
-  }}
-  .cc-phrase {{
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+  .cap-phrase {{
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
     opacity: 0;
   }}
-  .cc-bar {{
-    display: inline-flex;
-    flex-wrap: nowrap;
-    max-width: 890px;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    padding: 15px 24px;
-    border-radius: 22px;
-    background: rgba(8, 10, 16, 0.86);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  .cap-line {{ display: flex; align-items: center; justify-content: center; flex-wrap: nowrap; gap: 16px; }}
+  .cap-w {{
+    display: inline-flex; align-items: center;
+    font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    font-size: inherit; line-height: 1.08; letter-spacing: -0.028em; white-space: nowrap;
   }}
-  .cc-word {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 40px;
-    font-weight: 800;
-    line-height: 1.1;
-    color: #f4f6fb;
-    padding: 5px 10px;
-    border-radius: 12px;
-    white-space: nowrap;
+  .cap-dim {{ font-weight: 500; color: #788090; }}
+  .cap-bold {{ font-weight: 800; color: #ffffff; text-shadow: 0 8px 28px rgba(0, 0, 0, 0.78); }}
+  .cap-box {{
+    position: relative; font-weight: 800; color: #ffffff;
+    padding: 3px 16px 6px 16px;
+    border: 2.5px solid var(--figma-blue);
+    background: rgba(59, 130, 246, 0.12);
+    box-shadow: 0 0 28px rgba(59, 130, 246, 0.28);
   }}
-  .cc-word.active {{
-    background: var(--pop);
-    color: var(--on-pop);
+  .fig-handle {{
+    position: absolute; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--figma-blue); border: 2.5px solid #ffffff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+  }}
+  .fig-handle.tl {{ top: -8px; left: -8px; }}
+  .fig-handle.br {{ bottom: -8px; right: -8px; }}
+  .cap-accent-glow {{
+    font-weight: 900; color: var(--pop);
+    text-shadow: 0 0 32px rgba(var(--pop-rgb), 0.65), 0 8px 24px rgba(0, 0, 0, 0.8);
+  }}
+  .cap-ed-mark {{
+    font-weight: 800; color: var(--on-pop);
+    background: var(--pop); padding: 2px 14px 5px 14px; border-radius: 6px;
   }}
 
-  {theme_css}
+  /* 3D Camera Containers */
+  .camera-stage {{ position: absolute; inset: 0; perspective: 1800px; z-index: 15; }}
+  .camera-rig, .free-camera-rig, .ed-camera-rig {{
+    position: absolute; {rig_pos_css}
+    transform-origin: center center;
+    transform-style: preserve-3d;
+    will-change: transform;
+  }}
+
+  {DEVICE_MOCKUP_CSS}
+
+  /* Shared Utilities */
+  .full-cover {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
+  .sc-bg-cover {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }}
+  .dim-photo {{ filter: brightness(0.64) contrast(1.06); }}
+  .blur-dim {{ filter: blur(18px) brightness(0.32); transform: scale(1.08); }}
+  .grad-fallback {{ background: radial-gradient(circle at 35% 35%, rgba(var(--pop-rgb), 0.45), #0d111a 74%); }}
+  .tl-dots {{ display: inline-flex; gap: 6px; }}
+  .tl-dots i {{ width: 9px; height: 9px; border-radius: 50%; display: block; }}
+  .tl-dots i.r {{ background: #ff5f56; }}
+  .tl-dots i.y {{ background: #ffbd2e; }}
+  .tl-dots i.g {{ background: #27c93f; }}
+  .sc-layer {{ position: absolute; inset: 0; overflow: hidden; }}
+  .sc-vignette {{ position: absolute; inset: 0; background: linear-gradient(180deg, rgba(6,8,14,0.65), rgba(6,8,14,0.22) 45%, rgba(6,8,14,0.86)); }}
+
+  /* ===== STYLE 1 & 2: 3D DEVICE SCENES ===== */
+  .dev-hero-inner {{
+    position: relative; z-index: 5; width: 100%; height: 100%;
+    padding: 46px 36px 26px 36px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  }}
+  .dev-eyebrow {{ font-size: 13px; font-weight: 800; letter-spacing: 0.18em; color: var(--pop); margin-bottom: 10px; }}
+  .dev-hero-h {{
+    font-family: 'Space Grotesk', sans-serif; font-size: 42px; font-weight: 900; line-height: 1.08;
+    color: #ffffff; text-shadow: 0 10px 32px rgba(0, 0, 0, 0.85); max-width: 720px;
+  }}
+  .dev-pop-chip {{
+    position: absolute; top: 53%; left: 50%; transform: translate(-50%, -50%) scale(0.3); opacity: 0;
+    z-index: 14; padding: 18px 28px; border-radius: 28px;
+    background: linear-gradient(145deg, #ffffff 0%, #eaf0fa 100%);
+    box-shadow: 0 28px 68px rgba(0,0,0,0.75), 0 0 56px rgba(var(--pop-rgb), 0.5);
+    display: flex; align-items: center; gap: 16px; color: #0c101a; white-space: nowrap;
+  }}
+  .dev-pop-mono {{
+    width: 66px; height: 66px; border-radius: 18px; background: linear-gradient(135deg, #101628, var(--pop));
+    color: #ffffff; font-size: 26px; font-weight: 900; display: flex; align-items: center; justify-content: center;
+  }}
+  .dev-pop-stat {{ font-family: 'Space Grotesk', sans-serif; font-size: 42px; font-weight: 900; letter-spacing: -0.03em; }}
+
+  .dev-os-bg {{ background: linear-gradient(175deg, #0d1322 0%, #161d2e 55%, #0c101a 100%); padding: 42px 24px 24px 24px; }}
+  .dev-split-grid {{ display: flex; gap: 16px; height: 100%; align-items: center; }}
+  .dev-glass-win {{
+    flex: 1.25; height: 420px; border-radius: 14px; background: rgba(255,255,255,0.96); color: #111521;
+    box-shadow: 0 22px 54px rgba(0,0,0,0.45); overflow: hidden; display: flex; flex-direction: column;
+  }}
+  .dev-win-bar {{
+    height: 30px; padding: 0 12px; background: #f1f3f8; border-bottom: 1px solid rgba(0,0,0,0.07);
+    display: flex; align-items: center; gap: 10px; font-size: 11px; font-weight: 700; color: #475569;
+  }}
+  .dev-win-pad {{ flex: 1; padding: 24px; display: flex; flex-direction: column; justify-content: center; gap: 14px; }}
+  .dev-tag {{ font-size: 11px; font-weight: 800; letter-spacing: 0.14em; color: #2563eb; text-transform: uppercase; }}
+  .dev-body-lg {{ font-size: 22px; font-weight: 800; line-height: 1.26; color: #0f172a; }}
+  .dev-live-pill {{
+    margin-top: 6px; padding: 8px 14px; border-radius: 99px; width: fit-content;
+    background: #eff6ff; color: #1d4ed8; font-size: 12px; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 8px;
+  }}
+  .live-dot {{ width: 8px; height: 8px; border-radius: 50%; background: var(--pop); }}
+  .dev-photo-win {{ flex: 0.95; height: 420px; border-radius: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,0.16); }}
+
+  .dev-dark-app {{ background: #0d1017; padding: 36px 22px 20px 22px; display: flex; flex-direction: column; gap: 16px; }}
+  .dev-app-hdr {{ display: flex; align-items: center; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.10); }}
+  .dev-app-title {{ font-size: 13px; font-weight: 700; color: #cbd5e1; }}
+  .dev-live-badge {{ margin-left: auto; padding: 3px 10px; border-radius: 99px; background: rgba(var(--pop-rgb), 0.22); color: var(--pop); font-size: 10px; font-weight: 800; }}
+  .dev-app-body {{ flex: 1; display: flex; gap: 16px; align-items: stretch; }}
+  .dev-steps-col {{ flex: 1.3; display: flex; flex-direction: column; justify-content: center; gap: 10px; }}
+  .dev-step-row {{
+    padding: 13px 15px; border-radius: 11px; background: #151924; border: 1px solid rgba(255,255,255,0.09);
+    display: flex; align-items: center; gap: 12px;
+  }}
+  .dev-step-num {{ font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 800; color: var(--pop); }}
+  .dev-step-txt {{ font-size: 14.5px; font-weight: 700; line-height: 1.28; color: #f8fafc; }}
+  .dev-tags-row {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }}
+  .dev-topic-pill {{ padding: 4px 10px; border-radius: 99px; background: rgba(59,130,246,0.16); color: #60a5fa; font-size: 11px; font-weight: 700; }}
+  .dev-side-thumb {{ flex: 0.85; border-radius: 12px; overflow: hidden; border: 1px solid rgba(255,255,255,0.10); }}
+
+  .dev-pricing {{ background: #0c0d11; padding: 42px 34px 24px 34px; display: flex; flex-direction: column; justify-content: center; gap: 18px; }}
+  .dev-pr-hdr {{ text-align: center; }}
+  .dev-pr-kicker {{ display: block; font-size: 12px; font-weight: 800; letter-spacing: 0.16em; color: var(--pop); margin-bottom: 4px; }}
+  .dev-pr-sub {{ font-size: 13px; color: #94a3b8; }}
+  .dev-pr-grid {{ display: grid; grid-template-columns: 0.9fr 1.15fr; gap: 18px; }}
+  .dev-pr-card {{ background: #141720; border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; padding: 22px; }}
+  .dev-pr-card.featured {{ background: #181c28; border-color: rgba(var(--pop-rgb), 0.65); box-shadow: 0 20px 54px rgba(0,0,0,0.6); }}
+  .dev-pr-tier {{ font-size: 14px; font-weight: 700; color: #94a3b8; margin-bottom: 8px; }}
+  .dev-pr-tier.accent {{ color: var(--pop); }}
+  .dev-pr-val {{ font-family: 'Space Grotesk', sans-serif; font-size: 48px; font-weight: 900; letter-spacing: -0.03em; color: #ffffff; margin-bottom: 14px; }}
+  .dev-pr-val.muted {{ color: #cbd5e1; font-size: 38px; }}
+  .dev-pr-bar {{ width: 100%; height: 10px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; margin-bottom: 12px; }}
+  .dev-pr-bar i {{ display: block; height: 100%; background: rgba(255,255,255,0.42); border-radius: 99px; }}
+  .dev-pr-bar.accent i {{ width: 100%; background: var(--pop); transform-origin: left center; transform: scaleX(0); }}
+  .dev-pr-note {{ font-size: 12px; color: #cbd5e1; line-height: 1.35; }}
+  .dev-spotlight-mask {{ position: absolute; inset: 0; opacity: 0; pointer-events: none; background: radial-gradient(circle at 68% 55%, transparent 25%, rgba(4,5,8,0.74) 76%); }}
+
+  .dev-verdict-grid {{ flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: center; }}
+  .dev-v-card {{ padding: 22px; border-radius: 14px; background: #151924; border: 1px solid rgba(255,255,255,0.10); }}
+  .dev-v-card.win {{ border-color: rgba(var(--pop-rgb), 0.6); background: rgba(var(--pop-rgb), 0.10); }}
+  .dev-v-lbl {{ font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 800; letter-spacing: 0.10em; margin-bottom: 10px; }}
+  .dev-v-lbl.win {{ color: var(--pop); }}
+  .dev-v-lbl.catch {{ color: #fb923c; }}
+  .dev-v-txt {{ font-size: 17px; font-weight: 700; line-height: 1.32; color: #ffffff; margin-bottom: 14px; }}
+  .dev-v-meter {{ width: 100%; height: 8px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; }}
+  .dev-v-meter i {{ display: block; width: 100%; height: 100%; transform-origin: left center; transform: scaleX(0); border-radius: 99px; }}
+  .dev-v-meter i.win {{ background: var(--pop); }}
+  .dev-v-meter i.catch {{ background: #fb923c; }}
+
+  .dev-closer-inner {{
+    position: relative; z-index: 5; width: 100%; height: 100%; padding: 36px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 18px;
+  }}
+  .dev-closer-kicker {{ font-size: 12px; font-weight: 800; letter-spacing: 0.18em; color: var(--pop); }}
+  .dev-closer-q {{ font-family: 'Space Grotesk', sans-serif; font-size: 32px; font-weight: 900; line-height: 1.15; max-width: 680px; }}
+  .dev-vote-row {{ display: flex; gap: 14px; }}
+  .dev-vote-pill {{ padding: 16px 28px; border-radius: 14px; font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 800; }}
+  .dev-vote-pill.a {{ background: var(--pop); color: var(--on-pop); }}
+  .dev-vote-pill.b {{ background: rgba(255,255,255,0.12); color: #ffffff; border: 1.5px solid rgba(255,255,255,0.28); }}
+  .dev-brand-lockup {{
+    margin-top: 8px; display: inline-flex; align-items: center; gap: 8px;
+    font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 700; color: rgba(255,255,255,0.82);
+  }}
+  .lockup-dot {{ width: 9px; height: 9px; border-radius: 50%; background: var(--pop); box-shadow: 0 0 12px var(--pop); }}
+
+  /* iPhone Responsive Overrides */
+  .iphone-screen-stage .dev-hero-h {{ font-size: 30px; }}
+  .iphone-screen-stage .dev-pop-chip {{ padding: 14px 20px; border-radius: 22px; gap: 12px; }}
+  .iphone-screen-stage .dev-pop-mono {{ width: 48px; height: 48px; border-radius: 14px; font-size: 20px; }}
+  .iphone-screen-stage .dev-pop-stat {{ font-size: 28px; }}
+  .iphone-screen-stage .dev-os-bg {{ padding: 62px 18px 24px 18px; }}
+  .iphone-screen-stage .dev-split-grid, .iphone-screen-stage .dev-app-body {{ flex-direction: column; }}
+  .iphone-screen-stage .dev-glass-win, .iphone-screen-stage .dev-photo-win {{ width: 100%; flex: none; height: 360px; }}
+  .iphone-screen-stage .dev-pr-grid, .iphone-screen-stage .dev-verdict-grid {{ grid-template-columns: 1fr; }}
+  .iphone-screen-stage .dev-vote-row {{ flex-direction: column; width: 100%; }}
+
+  /* ===== STYLE 3: SPEED BENCHMARK FILM ===== */
+  .free-scene {{
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px;
+  }}
+  .bm-hero-card {{
+    position: relative; width: 920px; height: 590px; border-radius: 28px; overflow: hidden;
+    border: 2px solid rgba(var(--pop-rgb), 0.55);
+    box-shadow: 0 40px 100px rgba(0, 0, 0, 0.82), 0 0 80px rgba(var(--pop-rgb), 0.22);
+  }}
+  .bm-hero-overlay {{ position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0.28), transparent 45%, rgba(0,0,0,0.82)); }}
+  .bm-hero-badge {{
+    position: absolute; top: 24px; left: 24px; padding: 10px 20px; border-radius: 99px;
+    background: rgba(8,10,16,0.82); border: 1.5px solid rgba(255,255,255,0.22);
+    font-family: 'JetBrains Mono', monospace; font-size: 16px; font-weight: 800; letter-spacing: 0.12em;
+  }}
+  .bm-hero-stat-pill {{
+    position: absolute; bottom: 26px; right: 26px; padding: 14px 28px; border-radius: 18px;
+    background: var(--pop); color: var(--on-pop);
+    font-family: 'Space Grotesk', sans-serif; font-size: 46px; font-weight: 900;
+    box-shadow: 0 14px 40px rgba(var(--pop-rgb), 0.55);
+  }}
+  .bm-title-below {{
+    font-family: 'Space Grotesk', sans-serif; font-size: 46px; font-weight: 900; line-height: 1.1;
+    text-align: center; max-width: 900px; text-shadow: 0 12px 32px rgba(0, 0, 0, 0.85);
+  }}
+  .bm-glass-panel {{
+    width: 920px; padding: 40px 42px; border-radius: 28px;
+    background: linear-gradient(155deg, rgba(20, 24, 36, 0.94), rgba(10, 12, 19, 0.96));
+    border: 1.5px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 38px 95px rgba(0, 0, 0, 0.8);
+    display: flex; flex-direction: column; gap: 22px;
+  }}
+  .bm-glass-panel.closer {{ align-items: center; text-align: center; padding: 54px 42px; gap: 28px; }}
+  .bm-kicker {{ font-family: 'JetBrains Mono', monospace; font-size: 17px; font-weight: 800; letter-spacing: 0.16em; color: var(--pop); }}
+  .bm-kicker.amber {{ color: #fb923c; }}
+  .bm-delta-row {{ display: flex; align-items: center; gap: 22px; font-family: 'Space Grotesk', sans-serif; font-weight: 900; }}
+  .bm-old-val {{ font-size: 56px; color: #64748b; text-decoration: line-through; }}
+  .bm-arrow {{ font-size: 44px; color: var(--pop); }}
+  .bm-new-val {{ font-size: 76px; color: #ffffff; text-shadow: 0 0 38px rgba(var(--pop-rgb), 0.65); }}
+  .bm-lead-txt {{ font-size: 30px; font-weight: 700; line-height: 1.28; color: #e2e8f0; }}
+  .bm-strip-photo {{ width: 100%; height: 290px; border-radius: 18px; overflow: hidden; border: 1px solid rgba(255,255,255,0.14); }}
+  .bm-strip-photo.short {{ height: 230px; }}
+  .bm-steps-wrap {{ display: flex; flex-direction: column; gap: 16px; }}
+  .bm-step {{
+    padding: 20px 24px; border-radius: 16px; background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(var(--pop-rgb), 0.34); display: flex; align-items: center; gap: 18px;
+  }}
+  .bm-num {{ font-family: 'JetBrains Mono', monospace; font-size: 22px; font-weight: 900; color: var(--pop); }}
+  .bm-st-txt {{ font-size: 27px; font-weight: 700; line-height: 1.26; color: #ffffff; }}
+  .bm-mega-num {{
+    font-family: 'Space Grotesk', sans-serif; font-size: 118px; font-weight: 900; line-height: 0.98;
+    color: var(--pop); text-shadow: 0 0 48px rgba(var(--pop-rgb), 0.55);
+  }}
+  .bm-bar-group {{ display: flex; flex-direction: column; gap: 10px; }}
+  .bm-bar-hdr {{ display: flex; justify-content: space-between; font-size: 24px; font-weight: 800; color: #94a3b8; }}
+  .bm-bar-hdr.accent {{ color: #ffffff; }}
+  .bm-bar-track {{ width: 100%; height: 34px; border-radius: 12px; background: rgba(255,255,255,0.10); overflow: hidden; }}
+  .bm-bar-fill {{ width: 100%; height: 100%; transform-origin: left center; transform: scaleX(0); border-radius: 12px; }}
+  .bm-bar-fill.dim {{ background: rgba(255,255,255,0.34); }}
+  .bm-bar-fill.glow {{ background: linear-gradient(90deg, var(--pop), #60a5fa); box-shadow: 0 0 28px rgba(var(--pop-rgb), 0.6); }}
+  .bm-foot {{ font-size: 26px; line-height: 1.32; color: #cbd5e1; }}
+  .bm-verdict-stack {{ width: 920px; display: flex; flex-direction: column; gap: 24px; }}
+  .bm-v-box {{
+    padding: 34px 36px; border-radius: 24px; background: rgba(15, 19, 30, 0.94);
+    border: 1.5px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 16px;
+  }}
+  .bm-v-box.win {{ border-color: rgba(var(--pop-rgb), 0.65); }}
+  .bm-v-box.tilted-l {{ transform: rotate(-1.6deg); }}
+  .bm-v-box.tilted-r {{ transform: rotate(1.6deg); }}
+  .bm-v-txt {{ font-size: 31px; font-weight: 800; line-height: 1.26; color: #ffffff; }}
+  .bm-v-bar {{ width: 100%; height: 12px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; }}
+  .bm-v-bar i {{ display: block; width: 100%; height: 100%; transform-origin: left center; transform: scaleX(0); border-radius: 99px; }}
+  .bm-v-bar i.win {{ background: var(--pop); }}
+  .bm-v-bar i.catch {{ background: #fb923c; }}
+  .bm-closer-q {{ font-family: 'Space Grotesk', sans-serif; font-size: 46px; font-weight: 900; line-height: 1.12; }}
+  .bm-vote-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 18px; width: 100%; }}
+
+  /* ===== STYLE 4: SPATIAL ORBIT 3D ===== */
+  .sp-main-glass {{
+    position: relative; width: 840px; height: 680px; border-radius: 34px; overflow: hidden;
+    border: 2px solid rgba(255,255,255,0.22);
+    box-shadow: 0 46px 120px rgba(0, 0, 0, 0.85), 0 0 90px rgba(var(--pop-rgb), 0.25);
+  }}
+  .sp-glass-fade {{ position: absolute; inset: 0; background: linear-gradient(180deg, transparent 35%, rgba(6,8,14,0.92) 95%); }}
+  .sp-hero-cap {{ position: absolute; bottom: 32px; left: 32px; right: 32px; }}
+  .sp-pill-badge {{
+    display: inline-block; padding: 8px 18px; border-radius: 99px; background: var(--pop); color: var(--on-pop);
+    font-family: 'JetBrains Mono', monospace; font-size: 16px; font-weight: 900; margin-bottom: 14px;
+  }}
+  .sp-hero-txt {{ font-family: 'Space Grotesk', sans-serif; font-size: 44px; font-weight: 900; line-height: 1.1; }}
+  .sp-orbit-chip {{
+    position: absolute; z-index: 25; padding: 12px 22px; border-radius: 16px;
+    background: rgba(16, 20, 32, 0.90); border: 1.5px solid rgba(var(--pop-rgb), 0.65);
+    font-family: 'JetBrains Mono', monospace; font-size: 16px; font-weight: 800; color: #ffffff;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+  }}
+  .sp-orbit-chip.ch-0 {{ top: 75px; left: 12px; }}
+  .sp-orbit-chip.ch-1 {{ top: 115px; right: 12px; }}
+  .sp-orbit-chip.ch-2 {{ bottom: 105px; left: 22px; }}
+  .sp-orbit-chip.ch-3 {{ bottom: 80px; right: 20px; }}
+  .sp-back-photo {{
+    width: 840px; height: 500px; border-radius: 28px; overflow: hidden;
+    border: 1.5px solid rgba(255,255,255,0.18); box-shadow: 0 36px 90px rgba(0,0,0,0.75);
+  }}
+  .sp-front-card {{
+    width: 860px; margin-top: -70px; z-index: 10; padding: 34px 36px; border-radius: 24px;
+    background: rgba(14, 18, 28, 0.96); border: 1.5px solid rgba(var(--pop-rgb), 0.65);
+    box-shadow: 0 32px 80px rgba(0, 0, 0, 0.85); display: flex; flex-direction: column; gap: 12px;
+  }}
+  .sp-front-txt {{ font-size: 32px; font-weight: 800; line-height: 1.24; }}
+  .sp-stack-wrap {{ width: 900px; display: flex; flex-direction: column; gap: 24px; }}
+  .sp-layer-card {{
+    padding: 32px 34px; border-radius: 24px; background: rgba(16, 20, 32, 0.94);
+    border: 1.5px solid rgba(var(--pop-rgb), 0.55); box-shadow: 0 28px 70px rgba(0,0,0,0.72);
+    display: flex; align-items: center; gap: 22px;
+  }}
+  .sp-layer-card.lc-0 {{ transform: translateX(-18px) rotate(-1.4deg); }}
+  .sp-layer-card.lc-1 {{ transform: translateX(18px) rotate(1.2deg); }}
+  .sp-layer-card.lc-2 {{ transform: translateX(-12px) rotate(-0.8deg); }}
+  .sp-lc-num {{
+    width: 62px; height: 62px; flex: 0 0 62px; border-radius: 16px; background: var(--pop); color: var(--on-pop);
+    font-family: 'JetBrains Mono', monospace; font-size: 24px; font-weight: 900;
+    display: flex; align-items: center; justify-content: center;
+  }}
+  .sp-lc-txt {{ font-size: 29px; font-weight: 800; line-height: 1.24; }}
+  .sp-stat-orb {{
+    position: relative; width: 880px; padding: 66px 46px; border-radius: 36px; text-align: center;
+    background: radial-gradient(circle at 50% 45%, rgba(var(--pop-rgb), 0.24), rgba(11, 14, 22, 0.96) 70%);
+    border: 1.5px solid rgba(var(--pop-rgb), 0.55);
+    display: flex; flex-direction: column; align-items: center; gap: 18px; overflow: hidden;
+  }}
+  .sp-orb-ring {{
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    border-radius: 50%; border: 2px solid rgba(var(--pop-rgb), 0.35); pointer-events: none;
+  }}
+  .sp-orb-ring.r1 {{ width: 380px; height: 380px; }}
+  .sp-orb-ring.r2 {{ width: 580px; height: 580px; border-style: dashed; }}
+  .sp-orb-kicker {{ font-family: 'JetBrains Mono', monospace; font-size: 18px; font-weight: 800; letter-spacing: 0.16em; color: var(--pop); }}
+  .sp-orb-num {{ font-family: 'Space Grotesk', sans-serif; font-size: 126px; font-weight: 900; line-height: 0.98; color: #ffffff; text-shadow: 0 0 46px rgba(var(--pop-rgb), 0.65); }}
+  .sp-orb-sub {{ font-size: 28px; line-height: 1.32; color: #e2e8f0; max-width: 720px; }}
+
+  /* ===== STYLE 5: EDITORIAL CINEMA ZOOM ===== */
+  .ed-scene {{ position: absolute; inset: 0; overflow: hidden; }}
+  .ed-full-bg {{ position: absolute; inset: -30px; width: calc(100% + 60px); height: calc(100% + 60px); object-fit: cover; filter: brightness(0.62) contrast(1.06); }}
+  .ed-full-bg.dark-blur {{ filter: blur(18px) brightness(0.28) saturate(1.1); }}
+  .ed-grad-scrim {{ position: absolute; inset: 0; background: linear-gradient(180deg, rgba(6,8,14,0.88) 0%, rgba(6,8,14,0.18) 38%, rgba(6,8,14,0.94) 86%); }}
+  .ed-lower-box {{ position: absolute; bottom: 380px; left: 74px; right: 112px; }}
+  .ed-rule {{ width: 96px; height: 7px; border-radius: 4px; background: var(--pop); margin-bottom: 18px; transform-origin: left center; }}
+  .ed-kicker {{ font-family: 'JetBrains Mono', monospace; font-size: 18px; font-weight: 800; letter-spacing: 0.16em; color: var(--pop); margin-bottom: 14px; }}
+  .ed-headline {{ font-family: 'Playfair Display', Georgia, serif; font-size: 62px; font-weight: 900; line-height: 1.1; color: #ffffff; text-shadow: 0 12px 34px rgba(0,0,0,0.85); }}
+  .ed-paper-cutout {{
+    position: absolute; top: 580px; left: 72px; right: 108px; padding: 44px 42px;
+    border-radius: 18px; background: #f6f4ee; color: #0e1118;
+    box-shadow: 0 36px 90px rgba(0, 0, 0, 0.85), 12px 12px 0 var(--pop);
+  }}
+  .ed-paper-src {{ font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 800; letter-spacing: 0.14em; color: #475569; margin-bottom: 18px; }}
+  .ed-paper-quote {{ font-family: 'Playfair Display', Georgia, serif; font-size: 38px; font-weight: 800; line-height: 1.32; color: #0b0d14; }}
+  .ed-hi-wrap {{ position: relative; display: inline; }}
+  .ed-hi-sweep {{
+    position: absolute; inset: 4px -6px; background: rgba(var(--pop-rgb), 0.34);
+    transform-origin: left center; transform: scaleX(0); z-index: 0; border-radius: 4px;
+  }}
+  .ed-hi-txt {{ position: relative; z-index: 1; }}
+  .ed-timeline-card, .ed-stat-frame, .ed-verdict-wrap, .ed-closer-wrap {{
+    position: absolute; top: 530px; left: 72px; right: 108px;
+  }}
+  .ed-tl-wrap {{ position: relative; padding-left: 34px; display: flex; flex-direction: column; gap: 26px; margin-top: 12px; }}
+  .ed-tl-spine {{ position: absolute; left: 9px; top: 8px; bottom: 8px; width: 4px; background: var(--pop); transform-origin: top center; transform: scaleY(0); }}
+  .ed-node {{ position: relative; padding: 24px 28px; border-radius: 16px; background: rgba(12, 15, 24, 0.90); border: 1px solid rgba(255,255,255,0.16); }}
+  .ed-dot {{ position: absolute; left: -33px; top: 32px; width: 16px; height: 16px; border-radius: 50%; background: var(--pop); box-shadow: 0 0 16px var(--pop); }}
+  .ed-node-k {{ font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 800; color: var(--pop); display: block; margin-bottom: 6px; }}
+  .ed-node-body p {{ font-size: 27px; font-weight: 700; line-height: 1.28; color: #ffffff; }}
+  .ed-stat-frame {{ text-align: left; padding: 48px 42px; border-radius: 22px; background: rgba(10,13,20,0.86); border-left: 8px solid var(--pop); }}
+  .ed-big-stat {{ font-family: 'Playfair Display', Georgia, serif; font-size: 120px; font-weight: 900; line-height: 1.02; color: var(--pop); margin: 8px 0 16px 0; }}
+  .ed-stat-sub {{ font-size: 30px; line-height: 1.32; color: #f1f5f9; }}
+  .ed-verdict-wrap {{ display: flex; flex-direction: column; gap: 22px; }}
+  .ed-closer-wrap {{
+    padding: 48px 40px; border-radius: 24px; background: rgba(10,13,20,0.90);
+    border: 1.5px solid rgba(255,255,255,0.16); text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: 24px;
+  }}
 </style>
 </head>
 <body>
 <div id="root" data-composition-id="root" data-width="{REEL_WIDTH}" data-height="{REEL_HEIGHT}" data-start="0" data-duration="{total_duration:.3f}" data-fps="30">
-  {"".join(scene_blocks)}
+  <!-- Obsidian Studio Architectural Arc Rings -->
+  <svg class="studio-arcs" viewBox="0 0 1080 1920" width="1080" height="1920" xmlns="http://www.w3.org/2000/svg">
+    <circle id="studio-ring-1" cx="920" cy="140" r="880" fill="none" stroke="rgba(255,255,255,0.055)" stroke-width="14"/>
+    <circle id="studio-ring-2" cx="120" cy="1760" r="760" fill="none" stroke="rgba(255,255,255,0.045)" stroke-width="12"/>
+  </svg>
+  <div class="studio-glow"></div>
 
-  <!-- Top Progress Bar & Story Header -->
-  <div class="progress-track"><div id="progress-fill"></div></div>
-  <div class="safe-top">
-    <div id="top-pill-wrap">{"".join(pill_blocks)}</div>
-    <div class="handle-chip">{html.escape(handle)}</div>
+  <!-- Signature Top-Floating Mixed-Weight Captions -->
+  <div class="top-captions" id="top-captions">
+    {captions_html}
   </div>
 
-  <!-- Animated Lip-Synced Host Character ('Byte') -->
-  <div class="host-dock" id="host-dock">
-    <div class="host-avatar-wrap">{host_svg}</div>
-    <div class="host-telemetry">
-      <div class="host-name-row">
-        <span class="host-name"><span class="live-dot"></span>BYTE · TECH HOST</span>
-        <span class="eq-wrap">{eq_bars}</span>
-      </div>
-      <div id="host-cue-wrap">{"".join(cue_blocks)}</div>
-    </div>
-  </div>
-
-  <!-- Bottom-Anchored Karaoke CC -->
-  <div class="cc-stage">
-    {"".join(cc_blocks)}
-  </div>
+  <!-- Story-Matched 3D Motion-Graphics Stage -->
+  {stage_html}
 </div>
 
 <script src="./gsap.min.js"></script>
@@ -1168,176 +1281,163 @@ def build_hyperframes_project(
   const CFG = {safe_json};
   const tl = gsap.timeline({{ paused: true }});
   const totalDur = CFG.duration;
-  const POP = CFG.pop;
-  const ON_POP = CFG.onPop;
+  const style = CFG.style;
+  const isDevice = (style === "keynote_3d_device" || style === "mobile_spotlight_3d");
+  const isPhone = (style === "mobile_spotlight_3d");
 
-  // 1) Continuous top timeline progress bar
-  tl.fromTo("#progress-fill", {{ scaleX: 0 }}, {{ scaleX: 1, duration: totalDur, ease: "none" }}, 0);
+  // 1) Slow architectural studio arc rotation across entire Reel
+  tl.fromTo("#studio-ring-1", {{ rotation: 0, svgOrigin: "920 140" }}, {{ rotation: 16, svgOrigin: "920 140", duration: totalDur, ease: "none" }}, 0);
+  tl.fromTo("#studio-ring-2", {{ rotation: 0, svgOrigin: "120 1760" }}, {{ rotation: -14, svgOrigin: "120 1760", duration: totalDur, ease: "none" }}, 0);
 
-  // 2) Host character natural idle life: gentle breathing + subtle head sway + natural blinks
-  tl.set("#char-eyelids", {{ scaleY: 0, svgOrigin: "160 134" }}, 0);
-  let bt = 0;
-  while (bt < totalDur) {{
-    const seg = Math.min(1.6, totalDur - bt);
-    tl.to("#char-body", {{ y: -4, scaleY: 1.012, svgOrigin: "160 320", duration: seg * 0.5, ease: "sine.inOut" }}, bt);
-    tl.to("#char-body", {{ y: 0, scaleY: 1.0, svgOrigin: "160 320", duration: seg * 0.5, ease: "sine.inOut" }}, bt + seg * 0.5);
-    const rot = (Math.floor(bt / 1.6) % 2 === 0) ? 2.2 : -2.2;
-    tl.to("#char-head", {{ rotation: rot, svgOrigin: "160 206", duration: seg, ease: "sine.inOut" }}, bt);
-    bt += 1.6;
-  }}
-  for (let blinkT = 2.6; blinkT < totalDur - 0.5; blinkT += 3.45) {{
-    tl.to("#char-eyelids", {{ scaleY: 1, svgOrigin: "160 134", duration: 0.065, ease: "power2.in" }}, blinkT);
-    tl.to("#char-eyelids", {{ scaleY: 0, svgOrigin: "160 134", duration: 0.085, ease: "power2.out" }}, blinkT + 0.075);
+  function cursorClick(atT, x, y, useOrb) {{
+    if (!isDevice) return;
+    tl.to("#cursor-layer", {{ opacity: 1, x: x, y: y, duration: 0.52, ease: "power3.inOut" }}, Math.max(0, atT - 0.46));
+    tl.set("#cursor-orb", {{ opacity: useOrb ? 1 : 0 }}, Math.max(0, atT - 0.46));
+    tl.set("#cursor-arrow", {{ opacity: useOrb ? 0 : 1 }}, Math.max(0, atT - 0.46));
+    tl.fromTo("#click-ripple-1", {{ scale: 0.18, opacity: 0.95 }}, {{ scale: 1.85, opacity: 0, duration: 0.55, ease: "power2.out" }}, atT);
+    tl.fromTo("#click-ripple-2", {{ scale: 0.18, opacity: 0.72 }}, {{ scale: 2.35, opacity: 0, duration: 0.65, ease: "power2.out" }}, atT + 0.08);
   }}
 
-  // 3) Frame-accurate Preston Blair Lip-Sync + reactive audio equalizer bars!
-  const ALL_MOUTHS = ["X", "A", "B", "C", "D", "E", "F", "G", "H"];
-  const SHAPE_ENERGY = {{ X: 0.14, A: 0.26, B: 0.48, C: 0.72, D: 0.98, E: 0.84, F: 0.42, G: 0.56, H: 0.74 }};
-  ALL_MOUTHS.forEach(s => tl.set("#mouth-" + s, {{ opacity: s === "X" ? 1 : 0 }}, 0));
-  let prevShape = "X";
-  CFG.visemes.forEach((cue, ci) => {{
-    const shape = ALL_MOUTHS.includes(cue.shape) ? cue.shape : "X";
-    const t0 = cue.start <= 0 ? 0.001 : cue.start;
-    if (shape !== prevShape) {{
-      tl.set("#mouth-" + prevShape, {{ opacity: 0 }}, t0);
-      tl.set("#mouth-" + shape, {{ opacity: 1 }}, t0);
-      prevShape = shape;
-    }}
-    const energy = SHAPE_ENERGY[shape] || 0.2;
-    const dur = Math.max(0.05, Math.min(0.18, cue.end - cue.start));
-    for (let bi = 0; bi < 12; bi++) {{
-      const wave = 0.55 + 0.45 * Math.abs(Math.sin((ci * 1.7) + bi * 0.85));
-      const sc = Math.max(0.14, Math.min(1.0, energy * wave));
-      tl.to("#eq-" + bi, {{ scaleY: sc, duration: dur, ease: "power1.out" }}, t0);
-    }}
-  }});
-
-  // 4) Per-beat scene transitions, character emotions/poses, AND animated visualizers!
-  const ALL_BROWS = ["excited", "explaining", "pointing", "amazed", "skeptical", "asking"];
-  const ALL_ARMS = ["arm-open", "arm-point-up", "arm-wave", "arm-chin"];
-  const ARM_ORIGINS = {{
-    "arm-open": "242 292",
-    "arm-point-up": "244 288",
-    "arm-wave": "78 288",
-    "arm-chin": "120 288",
-  }};
-
-  CFG.beats.forEach((b, i) => {{
+  // 2) Continuous 3D Camera Choreography & Per-Scene Motion Graphics
+  (CFG.beats || []).forEach((b, i) => {{
     const t0 = b.start;
-    const dur = Math.max(1.2, b.end - b.start);
+    const dur = Math.max(1.5, b.end - b.start);
 
-    // Beat visibility crossfade + deterministic header pill & cue swap
     if (i > 0) {{
-      tl.to("#beat-" + (i - 1), {{ opacity: 0, duration: 0.26, ease: "power2.inOut" }}, Math.max(0, t0 - 0.10));
-      tl.fromTo("#beat-" + i, {{ opacity: 0 }}, {{ opacity: 1, duration: 0.30, ease: "power2.out" }}, Math.max(0, t0 - 0.08));
+      tl.to("#scene-" + (i - 1), {{ opacity: 0, duration: 0.28, ease: "power2.inOut" }}, Math.max(0, t0 - 0.10));
+      tl.fromTo("#scene-" + i, {{ opacity: 0 }}, {{ opacity: 1, duration: 0.30, ease: "power2.out" }}, Math.max(0, t0 - 0.08));
     }} else {{
-      tl.set("#beat-0", {{ opacity: 1 }}, 0);
+      tl.set("#scene-0", {{ opacity: 1 }}, 0);
     }}
-    CFG.beats.forEach((_, j) => {{
-      tl.set("#top-pill-" + j, {{ display: j === i ? "inline-flex" : "none" }}, t0);
-      tl.set("#host-cue-" + j, {{ display: j === i ? "block" : "none" }}, t0);
-    }});
 
-    // Switch character emotion eyebrows & arm gesture pose!
-    ALL_BROWS.forEach(em => tl.set("#brows-" + em, {{ opacity: em === b.emotion ? 1 : 0 }}, t0));
-    ALL_ARMS.forEach(ar => tl.set("#" + ar, {{ opacity: ar === b.arm ? 1 : 0 }}, t0));
-    tl.fromTo(
-      "#" + b.arm,
-      {{ rotation: -12, svgOrigin: ARM_ORIGINS[b.arm] || "242 292" }},
-      {{ rotation: 0, svgOrigin: ARM_ORIGINS[b.arm] || "242 292", duration: 0.55, ease: "back.out(1.7)" }},
-      t0 + 0.05
-    );
-
-    // Card entrance spring
-    const cardSel = "#b" + i + "-card";
-    tl.fromTo(cardSel, {{ opacity: 0, y: 36, scale: 0.96 }}, {{ opacity: 1, y: 0, scale: 1, duration: 0.52, ease: "power3.out" }}, t0 + 0.08);
-
-    // Subtle Ken Burns drift on any beat photo
-    const imgEl = document.querySelector("#b" + i + "-img");
+    // Gentle Ken Burns drift on any beat photo
+    const imgEl = document.getElementById("s" + i + "-img");
     if (imgEl) {{
-      tl.fromTo(imgEl, {{ scale: 1.0 }}, {{ scale: 1.07, duration: dur, ease: "none" }}, t0);
+      tl.fromTo(imgEl, {{ scale: 1.0 }}, {{ scale: 1.08, duration: dur, ease: "none" }}, t0);
     }}
 
-    // Scene-specific custom GSAP animations!
-    const m = b.meta || {{}};
-    if (m.type === "media_spotlight") {{
-      const mediaEl = document.querySelector("#b" + i + "-media");
-      if (mediaEl) {{
-        tl.fromTo(mediaEl, {{ opacity: 0, y: -24, scale: 0.96 }}, {{ opacity: 1, y: 0, scale: 1, duration: 0.55, ease: "power3.out" }}, t0);
-      }}
-      tl.fromTo("#b" + i + "-bar", {{ scaleX: 0 }}, {{ scaleX: 1, duration: 0.65, ease: "power2.out" }}, t0 + 0.25);
-    }} else if (m.type === "ui_simulation") {{
-      const flipAt = t0 + Math.min(1.4, dur * 0.28);
-      const startX = m.toggle_on ? 0 : 44;
-      const endX = m.toggle_on ? 44 : 0;
-      tl.set("#b" + i + "-sw-knob", {{ x: startX }}, t0);
-      tl.set("#b" + i + "-sw-track", {{ backgroundColor: m.toggle_on ? "rgba(255,255,255,0.20)" : POP }}, t0);
-      tl.to("#b" + i + "-sw-knob", {{ x: endX, duration: 0.48, ease: "back.out(1.8)" }}, flipAt);
-      tl.to("#b" + i + "-sw-track", {{ backgroundColor: m.toggle_on ? POP : "rgba(255,255,255,0.22)", duration: 0.35 }}, flipAt);
-      tl.to("#b" + i + "-st-before", {{ opacity: 0, duration: 0.20 }}, flipAt);
-      tl.to("#b" + i + "-st-after", {{ opacity: 1, duration: 0.28 }}, flipAt + 0.12);
-    }} else if (m.type === "timeline_shift") {{
-      tl.fromTo("#b" + i + "-tl1", {{ opacity: 0, x: -30 }}, {{ opacity: 1, x: 0, duration: 0.45, ease: "power2.out" }}, t0 + 0.18);
-      tl.to("#b" + i + "-tl-line", {{ attr: {{ "stroke-dashoffset": 0 }}, strokeDashoffset: 0, duration: 0.55, ease: "power2.inOut" }}, t0 + 0.72);
-      tl.to("#b" + i + "-tl-head", {{ opacity: 1, duration: 0.20 }}, t0 + 1.18);
-      tl.fromTo("#b" + i + "-tl2", {{ opacity: 0, x: 30, scale: 0.96 }}, {{ opacity: 1, x: 0, scale: 1, duration: 0.52, ease: "back.out(1.4)" }}, t0 + 1.25);
-    }} else if (m.type === "animated_flowchart") {{
-      const cnt = m.step_count || 3;
-      for (let si = 0; si < cnt; si++) {{
-        const stAt = t0 + 0.25 + si * Math.min(1.45, (dur - 0.8) / Math.max(1, cnt));
-        tl.fromTo("#b" + i + "-fn-" + si, {{ opacity: 0, x: -28 }}, {{ opacity: 1, x: 0, duration: 0.48, ease: "power3.out" }}, stAt);
-        if (si < cnt - 1) {{
-          tl.to("#b" + i + "-fc-" + si, {{ attr: {{ "stroke-dashoffset": 0 }}, strokeDashoffset: 0, duration: 0.42, ease: "power2.inOut" }}, stAt + 0.42);
+    if (isDevice) {{
+      if (i === 0) {{
+        tl.fromTo("#camera-rig",
+          {{ scale: isPhone ? 0.86 : 0.92, x: 0, y: 45, rotationZ: -5.0 }},
+          {{ scale: isPhone ? 0.95 : 1.00, x: 0, y: 4, rotationZ: -3.0, duration: dur, ease: "power2.out" }},
+          t0
+        );
+        const popAt = t0 + Math.min(2.3, dur * 0.44);
+        tl.fromTo("#s0-pop", {{ scale: 0.28, opacity: 0 }}, {{ scale: 1.04, opacity: 1, duration: 0.62, ease: "back.out(1.7)" }}, popAt);
+        tl.to("#s0-title", {{ opacity: 0, y: -16, duration: 0.35, ease: "power2.in" }}, Math.max(t0, popAt - 0.12));
+      }} else if (i === 1) {{
+        tl.to("#camera-rig", {{ scale: isPhone ? 1.18 : 1.44, x: isPhone ? 0 : 35, y: isPhone ? 35 : 118, rotationZ: -1.8, duration: 0.90, ease: "power3.inOut" }}, t0);
+        tl.fromTo("#scan-beam", {{ x: -160, opacity: 0 }}, {{ x: 1120, opacity: 0.92, duration: 1.45, ease: "power2.inOut" }}, t0 + 0.55);
+        tl.to("#scan-beam", {{ opacity: 0, duration: 0.25 }}, t0 + 1.95);
+        cursorClick(t0 + Math.min(2.4, dur * 0.48), isPhone ? 240 : 340, isPhone ? 380 : 310, false);
+      }} else if (i === 2) {{
+        tl.to("#camera-rig", {{ scale: isPhone ? 1.20 : 1.56, x: isPhone ? 0 : -45, y: isPhone ? 40 : 138, rotationZ: -2.2, duration: 0.90, ease: "power3.inOut" }}, t0);
+        const stepGap = Math.max(1.1, (dur - 1.1) / 3.0);
+        for (let si = 0; si < 3; si++) {{
+          const sAt = t0 + 0.55 + si * stepGap;
+          tl.fromTo("#s2-row-" + si, {{ opacity: 0.35, x: -18 }}, {{ opacity: 1, x: 0, duration: 0.42, ease: "power2.out" }}, sAt);
+          cursorClick(sAt + 0.20, isPhone ? 240 : 320, isPhone ? (240 + si * 110) : (165 + si * 95), true);
         }}
-      }}
-    }} else if (m.type === "animated_bar_chart") {{
-      (m.bars || []).forEach((bar, bi) => {{
-        const bAt = t0 + 0.35 + bi * 0.55;
-        tl.fromTo("#b" + i + "-br-" + bi, {{ opacity: 0, y: 18 }}, {{ opacity: 1, y: 0, duration: 0.35 }}, bAt);
-        tl.fromTo("#b" + i + "-bf-" + bi, {{ scaleX: 0 }}, {{ scaleX: bar.pct / 100.0, duration: 1.05, ease: "power3.out" }}, bAt + 0.12);
-        tl.fromTo("#b" + i + "-bv-" + bi, {{ opacity: 0, scale: 0.8 }}, {{ opacity: 1, scale: 1, duration: 0.40, ease: "back.out(1.6)" }}, bAt + 0.55);
-      }});
-    }} else if (m.type === "stat_odometer") {{
-      const rowH = Math.round((m.odo_px || 96) * 1.08);
-      (m.rolls || []).forEach((r) => {{
-        const targetY = -r.digit * rowH;
-        tl.fromTo("#" + r.id, {{ y: 0 }}, {{ y: targetY, duration: 1.15 + r.order * 0.14, ease: "power3.out" }}, t0 + 0.22);
-      }});
-      tl.fromTo("#b" + i + "-ring1", {{ scale: 0.72, opacity: 0.75, svgOrigin: "160 160" }}, {{ scale: 1.38, opacity: 0.12, svgOrigin: "160 160", duration: Math.min(3.5, dur), ease: "sine.out" }}, t0 + 0.15);
-      tl.fromTo("#b" + i + "-ring2", {{ scale: 0.80, opacity: 0.55, svgOrigin: "160 160" }}, {{ scale: 1.30, opacity: 0.08, svgOrigin: "160 160", duration: Math.min(4.2, dur), ease: "sine.out" }}, t0 + 0.35);
-    }} else if (m.type === "versus_duel") {{
-      tl.fromTo("#b" + i + "-d1", {{ opacity: 0, x: -32 }}, {{ opacity: 1, x: 0, duration: 0.48, ease: "power3.out" }}, t0 + 0.20);
-      tl.fromTo("#b" + i + "-dm1", {{ scaleX: 0 }}, {{ scaleX: 0.78, duration: 0.95, ease: "power2.out" }}, t0 + 0.50);
-      tl.fromTo("#b" + i + "-d2", {{ opacity: 0, x: 32 }}, {{ opacity: 1, x: 0, duration: 0.48, ease: "power3.out" }}, t0 + Math.min(1.55, dur * 0.35));
-      tl.fromTo("#b" + i + "-dm2", {{ scaleX: 0 }}, {{ scaleX: 0.64, duration: 0.95, ease: "power2.out" }}, t0 + Math.min(1.85, dur * 0.42));
-    }} else if (m.type === "interactive_closer") {{
-      if (m.mode === "pause_specs") {{
-        const sc = m.spec_count || 4;
-        for (let si = 0; si < sc; si++) {{
-          tl.fromTo("#b" + i + "-sp-" + si, {{ opacity: 0, y: 18 }}, {{ opacity: 1, y: 0, duration: 0.38, ease: "power2.out" }}, t0 + 0.25 + si * 0.24);
-        }}
+      }} else if (i === 3) {{
+        tl.set("#cursor-layer", {{ opacity: 0 }}, t0);
+        tl.to("#camera-rig", {{ scale: isPhone ? 1.12 : 1.32, x: isPhone ? 0 : -35, y: isPhone ? 30 : 108, rotationZ: -2.0, duration: 0.80, ease: "power3.inOut" }}, t0);
+        const zoomAt = t0 + Math.min(1.5, dur * 0.30);
+        tl.to("#camera-rig", {{ scale: isPhone ? 1.32 : 1.78, x: isPhone ? 0 : -175, y: isPhone ? 10 : 255, rotationZ: -1.2, duration: 1.05, ease: "power3.inOut" }}, zoomAt);
+        tl.to("#s3-left", {{ opacity: 0.26, duration: 0.70 }}, zoomAt);
+        tl.to("#s3-vignette", {{ opacity: 1, duration: 0.70 }}, zoomAt);
+        tl.to("#s3-bar-fill", {{ scaleX: CFG.cmpBPct, duration: 0.95, ease: "power3.out" }}, zoomAt + 0.15);
+      }} else if (i === 4) {{
+        tl.to("#camera-rig", {{ scale: isPhone ? 1.15 : 1.44, x: isPhone ? 0 : 18, y: isPhone ? 30 : 120, rotationZ: 2.0, duration: 0.95, ease: "power3.inOut" }}, t0);
+        tl.to("#s4-m1", {{ scaleX: 0.82, duration: 0.95, ease: "power3.out" }}, t0 + 0.50);
+        tl.to("#s4-m2", {{ scaleX: 0.64, duration: 0.95, ease: "power3.out" }}, t0 + Math.min(1.5, dur * 0.38));
       }} else {{
-        tl.fromTo("#b" + i + "-va", {{ opacity: 0, scale: 0.84 }}, {{ opacity: 1, scale: 1, duration: 0.45, ease: "back.out(1.7)" }}, t0 + 0.28);
-        tl.fromTo("#b" + i + "-vb", {{ opacity: 0, scale: 0.84 }}, {{ opacity: 1, scale: 1, duration: 0.45, ease: "back.out(1.7)" }}, t0 + 0.48);
-        tl.to("#b" + i + "-va", {{ scale: 1.05, duration: 0.45, ease: "sine.inOut" }}, t0 + 1.4);
-        tl.to("#b" + i + "-va", {{ scale: 1.0, duration: 0.45, ease: "sine.inOut" }}, t0 + 1.85);
+        tl.to("#camera-rig", {{ scale: isPhone ? 1.04 : 1.16, x: 0, y: 40, rotationZ: -1.4, duration: 0.95, ease: "power3.inOut" }}, t0);
+        tl.fromTo("#s5-va", {{ scale: 0.88 }}, {{ scale: 1.0, duration: 0.45, ease: "back.out(1.7)" }}, t0 + 0.40);
+        tl.fromTo("#s5-vb", {{ scale: 0.88 }}, {{ scale: 1.0, duration: 0.45, ease: "back.out(1.7)" }}, t0 + 0.58);
+      }}
+    }} else if (style === "speed_benchmark_film" || style === "spatial_orbit_3d") {{
+      // Continuous dynamic 3D perspective camera glides across non-device motion stages!
+      const camShots = [
+        {{ scale: 0.96, rotationZ: -2.2, rotationX: 4, y: 12 }},
+        {{ scale: 1.04, rotationZ: 1.6,  rotationX: 2, y: -10 }},
+        {{ scale: 1.02, rotationZ: -1.4, rotationX: 3, y: 6 }},
+        {{ scale: 1.07, rotationZ: 0.8,  rotationX: 0, y: -14 }},
+        {{ scale: 1.00, rotationZ: -1.8, rotationX: 2, y: 8 }},
+        {{ scale: 1.03, rotationZ: 0.0,  rotationX: 0, y: 0 }},
+      ];
+      const shot = camShots[i % camShots.length];
+      tl.to("#camera-rig", {{ ...shot, duration: 0.95, ease: "power3.inOut" }}, t0);
+
+      if (i === 0) {{
+        tl.fromTo("#s0-title", {{ opacity: 0, y: 24 }}, {{ opacity: 1, y: 0, duration: 0.55, ease: "power3.out" }}, t0 + 0.15);
+        for (let ci = 0; ci < 4; ci++) {{
+          const cEl = document.getElementById("sp-chip-" + ci);
+          if (cEl) tl.fromTo(cEl, {{ opacity: 0, scale: 0.7, y: 20 }}, {{ opacity: 1, scale: 1, y: (ci % 2 ? -10 : 10), duration: 0.85, ease: "back.out(1.6)" }}, t0 + 0.25 + ci * 0.14);
+        }}
+      }} else if (i === 1) {{
+        const hi = document.getElementById("bm-delta-hi");
+        if (hi) tl.fromTo(hi, {{ scale: 0.78, opacity: 0 }}, {{ scale: 1.0, opacity: 1, duration: 0.65, ease: "back.out(1.8)" }}, t0 + 0.45);
+        const pf = document.getElementById("sp-p2-front");
+        if (pf) tl.fromTo(pf, {{ y: 48, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.65, ease: "power3.out" }}, t0 + 0.30);
+      }} else if (i === 2) {{
+        for (let si = 0; si < 3; si++) {{
+          const el = document.getElementById("bm-st-" + si) || document.getElementById("sp-lc-" + si);
+          if (el) tl.fromTo(el, {{ opacity: 0, x: (si % 2 ? 36 : -36) }}, {{ opacity: 1, x: 0, duration: 0.52, ease: "power3.out" }}, t0 + 0.25 + si * 0.55);
+        }}
+      }} else if (i === 3) {{
+        const bf0 = document.getElementById("bm-bf-0");
+        const bf1 = document.getElementById("bm-bf-1");
+        if (bf0) tl.to(bf0, {{ scaleX: CFG.cmpAPct, duration: 0.95, ease: "power3.out" }}, t0 + 0.40);
+        if (bf1) tl.to(bf1, {{ scaleX: CFG.cmpBPct, duration: 1.15, ease: "power3.out" }}, t0 + 0.72);
+        const r1 = document.getElementById("sp-r1");
+        const r2 = document.getElementById("sp-r2");
+        if (r1) tl.fromTo(r1, {{ scale: 0.75, opacity: 0.8 }}, {{ scale: 1.25, opacity: 0.25, duration: dur, ease: "sine.out" }}, t0);
+        if (r2) tl.fromTo(r2, {{ rotation: 0 }}, {{ rotation: 36, duration: dur, ease: "none" }}, t0);
+        tl.fromTo("#s3-val", {{ scale: 0.82, opacity: 0 }}, {{ scale: 1.0, opacity: 1, duration: 0.65, ease: "back.out(1.6)" }}, t0 + 0.25);
+      }} else if (i === 4) {{
+        tl.to("#s4-m1", {{ scaleX: 0.82, duration: 0.95, ease: "power3.out" }}, t0 + 0.45);
+        tl.to("#s4-m2", {{ scaleX: 0.64, duration: 0.95, ease: "power3.out" }}, t0 + Math.min(1.5, dur * 0.38));
+      }} else {{
+        tl.fromTo("#s5-va", {{ scale: 0.86, opacity: 0 }}, {{ scale: 1.0, opacity: 1, duration: 0.45, ease: "back.out(1.7)" }}, t0 + 0.35);
+        tl.fromTo("#s5-vb", {{ scale: 0.86, opacity: 0 }}, {{ scale: 1.0, opacity: 1, duration: 0.45, ease: "back.out(1.7)" }}, t0 + 0.55);
+      }}
+    }} else {{
+      // STYLE 5: Editorial Cinema Documentary Zooms + Glowing Quote Highlighter Sweep!
+      if (i === 0) {{
+        tl.fromTo("#ed-rule-0", {{ scaleX: 0 }}, {{ scaleX: 1, duration: 0.70, ease: "power2.out" }}, t0 + 0.15);
+        tl.fromTo("#s0-title", {{ opacity: 0, y: 26 }}, {{ opacity: 1, y: 0, duration: 0.65, ease: "power3.out" }}, t0 + 0.22);
+      }} else if (i === 1) {{
+        tl.fromTo("#ed-paper", {{ opacity: 0, y: 40, rotationZ: -1.5 }}, {{ opacity: 1, y: 0, rotationZ: -0.6, duration: 0.65, ease: "power3.out" }}, t0 + 0.15);
+        tl.to("#ed-hi-sweep", {{ scaleX: 1, duration: 1.15, ease: "power2.inOut" }}, t0 + 0.80);
+      }} else if (i === 2) {{
+        tl.to("#ed-spine", {{ scaleY: 1, duration: Math.min(2.6, dur * 0.65), ease: "power2.inOut" }}, t0 + 0.25);
+        for (let si = 0; si < 3; si++) {{
+          tl.fromTo("#ed-n-" + si, {{ opacity: 0, x: 28 }}, {{ opacity: 1, x: 0, duration: 0.50, ease: "power3.out" }}, t0 + 0.35 + si * 0.65);
+        }}
+      }} else if (i === 3) {{
+        tl.fromTo("#s3-val", {{ scale: 0.84, opacity: 0 }}, {{ scale: 1.0, opacity: 1, duration: 0.65, ease: "back.out(1.5)" }}, t0 + 0.25);
+      }} else if (i === 4) {{
+        tl.to("#s4-m1", {{ scaleX: 0.82, duration: 0.95, ease: "power3.out" }}, t0 + 0.45);
+        tl.to("#s4-m2", {{ scaleX: 0.64, duration: 0.95, ease: "power3.out" }}, t0 + Math.min(1.5, dur * 0.38));
+      }} else {{
+        tl.fromTo("#s5-va", {{ scale: 0.86, opacity: 0 }}, {{ scale: 1.0, opacity: 1, duration: 0.45, ease: "back.out(1.7)" }}, t0 + 0.35);
+        tl.fromTo("#s5-vb", {{ scale: 0.86, opacity: 0 }}, {{ scale: 1.0, opacity: 1, duration: 0.45, ease: "back.out(1.7)" }}, t0 + 0.55);
       }}
     }}
   }});
 
-  // 5) Bottom-anchored Word-by-Word Karaoke CC (concrete hex colors for deterministic GSAP sets)
-  CFG.cc.forEach((p) => {{
+  // 3) Top-Floating Mixed-Weight Captions (Word-by-word Edge-TTS sync!)
+  (CFG.captions || []).forEach((p) => {{
     tl.set("#" + p.id, {{ opacity: 1 }}, p.start);
     tl.set("#" + p.id, {{ opacity: 0 }}, p.end);
-    p.words.forEach((w) => {{
+    p.words.forEach((w, wi) => {{
       const el = document.getElementById(w.id);
       if (!el) return;
-      if (CFG.template === "cinema_spotlight") {{
-        tl.set(el, {{ color: POP, borderBottom: "4px solid " + POP, scale: 1.05 }}, w.start);
-        tl.set(el, {{ color: "#f4f6fb", borderBottom: "4px solid transparent", scale: 1.0 }}, w.end);
+      if (w.role === "box") {{
+        tl.fromTo(el, {{ opacity: 0.15, scale: 0.88 }}, {{ opacity: 1, scale: 1.0, duration: 0.16, ease: "back.out(2.0)" }}, w.start);
       }} else {{
-        tl.set(el, {{ backgroundColor: POP, color: ON_POP, scale: 1.06 }}, w.start);
-        tl.set(el, {{ backgroundColor: "transparent", color: "#f4f6fb", scale: 1.0 }}, w.end);
+        tl.fromTo(el, {{ opacity: wi === 0 ? 0.55 : 0.22, y: 4 }}, {{ opacity: 1, y: 0, duration: 0.12, ease: "power2.out" }}, w.start);
       }}
     }});
   }});

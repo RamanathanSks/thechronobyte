@@ -101,7 +101,7 @@ def _estimate_word_timings(text: str, total_duration: float, start_offset: float
     return result
 
 
-def _synthesize_edge_tts(text: str, voice_vibe: str, out_mp3: Path, rate_str: str = "-14%") -> list[dict[str, Any]]:
+def _synthesize_edge_tts(text: str, voice_vibe: str, out_mp3: Path, rate_str: str = "-8%") -> list[dict[str, Any]]:
     import edge_tts
 
     voice = EDGE_VOICES.get(voice_vibe, EDGE_VOICES["energetic_male"])
@@ -253,7 +253,7 @@ def synthesize_voiceover_and_timings(
         if provider_used == "offline_silent":
             try:
                 raw_mp3 = work_dir / "voice_edge.mp3"
-                word_timings = _synthesize_edge_tts(full_text, voice_vibe, raw_mp3, rate_str="-14%")
+                word_timings = _synthesize_edge_tts(full_text, voice_vibe, raw_mp3, rate_str="-8%")
                 duration = _convert_to_wav48(ffmpeg_bin, raw_mp3, voice_wav)
                 if not word_timings:
                     word_timings = _estimate_word_timings(full_text, duration)
@@ -436,15 +436,26 @@ def synthesize_sfx_wav(
                 left[idx] += sig
                 right[idx] += sig
 
+    def add_ui_click(start_s: float, amp: float = 0.24) -> None:
+        start_i = max(0, int(start_s * SAMPLE_RATE))
+        end_i = min(n, int((start_s + 0.032) * SAMPLE_RATE))
+        for idx in range(start_i, end_i):
+            dt = (idx - start_i) / SAMPLE_RATE
+            env = math.exp(-dt * 185.0)
+            sig = (math.sin(math.tau * 1850.0 * dt) * 0.65 + math.sin(math.tau * 3400.0 * dt) * 0.35) * env * amp
+            left[idx] += sig
+            right[idx] += sig
+
     # 0.00s: Punchy opening shutter/impact hit.
     add_sub_drop(0.0, dur_s=0.22, amp=0.45, f0=130.0, f1=44.0)
     add_whoosh(0.05, span_s=0.14, amp=0.26)
 
-    # Scene cut transitions across all beats (supports 5, 6, and 8-beat Reels).
+    # Scene cut transitions + tactile UI click accents across all beats.
     num_beat_idx = 3 if len(beat_windows) == 6 else (4 if len(beat_windows) >= 7 else 2)
     for b_idx in range(1, len(beat_windows)):
         cut_t = beat_windows[b_idx][0]
         add_whoosh(cut_t, span_s=0.22, amp=0.28, pan=(-0.25 if b_idx % 2 else 0.25))
+        add_ui_click(cut_t + 0.02, amp=0.20)
         if b_idx == num_beat_idx:
             # Big Numbers / Stat slam: deep sub-bass drop.
             add_sub_drop(cut_t, dur_s=0.34, amp=0.52, f0=112.0, f1=34.0)
