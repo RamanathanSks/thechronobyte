@@ -16,7 +16,7 @@ from poster.config import (
     should_check_meta_limits,
 )
 from poster.publish.media_host import describe_image_host
-from poster.publish.meta import safe_api_error_detail
+from poster.publish.meta import is_meta_auth_error, safe_api_error_detail
 from poster.utils.text import post_weight
 
 LOGGER = logging.getLogger(__name__)
@@ -137,6 +137,18 @@ def write_github_step_summary(
         LOGGER.warning("Could not write GITHUB_STEP_SUMMARY (%s).", type(error).__name__)
 
 
+def emit_github_annotation(level: str, message: str) -> None:
+    """Emit a GitHub Actions workflow annotation (::error:: / ::warning::) when running in CI."""
+    if os.getenv("GITHUB_ACTIONS", "").lower() != "true":
+        return
+    clean_level = level.strip().lower()
+    if clean_level not in {"error", "warning", "notice"}:
+        clean_level = "warning"
+    safe_msg = " ".join(str(message).splitlines()).strip()
+    if safe_msg:
+        print(f"::{clean_level}::{safe_msg}", flush=True)
+
+
 def format_runtime_error(error: Exception) -> str:
     """Format HTTP/network/validation errors cleanly without leaking any tokens or keys."""
     if isinstance(error, requests.HTTPError):
@@ -151,10 +163,15 @@ def format_runtime_error(error: Exception) -> str:
             os.getenv("GROQ_API_KEY", "").strip(),
         )
         suffix = f" ({detail})" if detail else ""
+        if is_meta_auth_error(error):
+            return (
+                f"Meta/API HTTP error (status {status}){suffix}. Access token expired or invalid — "
+                "refresh locally with --refresh-token / --refresh-ig-token and update GitHub Secrets."
+            )
         return (
             f"Meta/API HTTP error (status {status}){suffix}. Check token validity, "
             "permissions, and tester status."
         )
     if isinstance(error, requests.RequestException):
-        return "API/network request failed."
+        return f"API/network request failed ({type(error).__name__})."
     return str(error)

@@ -20,6 +20,15 @@ IMGBB_UPLOAD_URL = "https://api.imgbb.com/1/upload"
 GITHUB_API_BASE = "https://api.github.com"
 IG_MEDIA_BRANCH = "ig-media"
 MAX_GITHUB_MEDIA_PRUNE_PER_RUN = 15  # Cap deletes per run so cleanup stays fast & API-friendly.
+_RETRYABLE_HOST_STATUSES = frozenset({408, 409, 429, 500, 502, 503, 504})
+
+
+def _is_retryable_host_error(error: requests.RequestException) -> bool:
+    if isinstance(error, (requests.Timeout, requests.ConnectionError)):
+        return True
+    if isinstance(error, requests.HTTPError) and error.response is not None:
+        return error.response.status_code in _RETRYABLE_HOST_STATUSES
+    return False
 
 
 def _upload_to_imgbb(card_path: Path, api_key: str) -> str:
@@ -28,12 +37,29 @@ def _upload_to_imgbb(card_path: Path, api_key: str) -> str:
     raw_bytes = card_path.read_bytes()
     LOGGER.info("[5/6 Host] Uploading %s (%.1f KB) to ImgBB (expiration=86400s)...", card_path.name, len(raw_bytes) / 1024.0)
     encoded = base64.b64encode(raw_bytes).decode("ascii")
-    resp = requests.post(
-        IMGBB_UPLOAD_URL,
-        data={"key": api_key, "image": encoded, "name": card_path.stem, "expiration": "86400"},
-        timeout=HTTP_TIMEOUT,
-    )
-    resp.raise_for_status()
+    resp: requests.Response | None = None
+    for attempt in range(3):
+        try:
+            resp = requests.post(
+                IMGBB_UPLOAD_URL,
+                data={"key": api_key, "image": encoded, "name": card_path.stem, "expiration": "86400"},
+                timeout=HTTP_TIMEOUT,
+            )
+            resp.raise_for_status()
+            break
+        except requests.RequestException as error:
+            if attempt < 2 and _is_retryable_host_error(error):
+                wait_s = 2.0 * (2 ** attempt)
+                LOGGER.warning(
+                    "[5/6 Host] ImgBB upload attempt %d/3 failed (%s); retrying in %.1fs...",
+                    attempt + 1,
+                    type(error).__name__,
+                    wait_s,
+                )
+                time.sleep(wait_s)
+                continue
+            raise
+    assert resp is not None
     data = resp.json().get("data") or {}
     image_url = str(data.get("url") or "").strip()
     if not image_url.startswith("https://"):
@@ -45,12 +71,30 @@ def _upload_to_imgbb(card_path: Path, api_key: str) -> str:
 def _ensure_github_media_branch(repo: str, headers: dict[str, str]) -> None:
     """Ensure an orphan media branch exists in the public repo for transient card JPEGs."""
     ref_url = f"{GITHUB_API_BASE}/repos/{repo}/git/ref/heads/{IG_MEDIA_BRANCH}"
-    ref_resp = requests.get(ref_url, headers=headers, timeout=HTTP_TIMEOUT)
+    ref_resp: requests.Response | None = None
+    for attempt in range(3):
+        try:
+            ref_resp = requests.get(ref_url, headers=headers, timeout=HTTP_TIMEOUT)
+            if ref_resp.status_code in {200, 404}:
+                break
+            ref_resp.raise_for_status()
+            break
+        except requests.RequestException as error:
+            if attempt < 2 and _is_retryable_host_error(error):
+                wait_s = 2.0 * (2 ** attempt)
+                LOGGER.warning(
+                    "[5/6 Host] GitHub ref check attempt %d/3 failed (%s); retrying in %.1fs...",
+                    attempt + 1,
+                    type(error).__name__,
+                    wait_s,
+                )
+                time.sleep(wait_s)
+                continue
+            raise
+    assert ref_resp is not None
     if ref_resp.status_code == 200:
         LOGGER.info("[5/6 Host] GitHub media branch '%s' exists in %s.", IG_MEDIA_BRANCH, repo)
         return
-    if ref_resp.status_code != 404:
-        ref_resp.raise_for_status()
 
     LOGGER.info("[5/6 Host] Initializing orphan branch '%s' in %s...", IG_MEDIA_BRANCH, repo)
     blob_resp = requests.post(
@@ -100,27 +144,49 @@ def _upload_to_github_media(card_path: Path, repo: str, token: str) -> str:
     raw_bytes = card_path.read_bytes()
     encoded = base64.b64encode(raw_bytes).decode("ascii")
     is_video = card_path.suffix.lower() == ".mp4"
-    payload: dict[str, str] = {
-        "message": f"Add Instagram {'reel' if is_video else 'card'} {card_path.name}",
-        "content": encoded,
-        "branch": IG_MEDIA_BRANCH,
-    }
-    existing = requests.get(contents_url, params={"ref": IG_MEDIA_BRANCH}, headers=headers, timeout=HTTP_TIMEOUT)
-    action = "create"
-    if existing.status_code == 200 and existing.json().get("sha"):
-        payload["sha"] = str(existing.json()["sha"])
-        action = "update"
-    LOGGER.info(
-        "[5/6 Host] Pushing %s (%.1f KB, action=%s) to %s@%s...",
-        rel_path,
-        len(raw_bytes) / 1024.0,
-        action,
-        repo,
-        IG_MEDIA_BRANCH,
-    )
     put_timeout = PUBLISH_HTTP_TIMEOUT if is_video else HTTP_TIMEOUT
-    put_resp = requests.put(contents_url, headers=headers, json=payload, timeout=put_timeout)
-    put_resp.raise_for_status()
+    put_resp: requests.Response | None = None
+    for attempt in range(3):
+        payload: dict[str, str] = {
+            "message": f"Add Instagram {'reel' if is_video else 'card'} {card_path.name}",
+            "content": encoded,
+            "branch": IG_MEDIA_BRANCH,
+        }
+        action = "create"
+        try:
+            existing = requests.get(contents_url, params={"ref": IG_MEDIA_BRANCH}, headers=headers, timeout=HTTP_TIMEOUT)
+            if existing.status_code == 200 and existing.json().get("sha"):
+                payload["sha"] = str(existing.json()["sha"])
+                action = "update"
+        except (requests.RequestException, ValueError):
+            pass
+        LOGGER.info(
+            "[5/6 Host] Pushing %s (%.1f KB, action=%s, attempt=%d/3) to %s@%s...",
+            rel_path,
+            len(raw_bytes) / 1024.0,
+            action,
+            attempt + 1,
+            repo,
+            IG_MEDIA_BRANCH,
+        )
+        try:
+            put_resp = requests.put(contents_url, headers=headers, json=payload, timeout=put_timeout)
+            put_resp.raise_for_status()
+            break
+        except requests.RequestException as error:
+            if attempt < 2 and _is_retryable_host_error(error):
+                wait_s = 2.0 * (2 ** attempt)
+                LOGGER.warning(
+                    "[5/6 Host] GitHub upload %s attempt %d/3 failed (%s); retrying in %.1fs...",
+                    rel_path,
+                    attempt + 1,
+                    type(error).__name__,
+                    wait_s,
+                )
+                time.sleep(wait_s)
+                continue
+            raise
+    assert put_resp is not None
     raw_url = f"https://raw.githubusercontent.com/{repo}/{IG_MEDIA_BRANCH}/{rel_path}"
     settle_s = 3.0 if is_video else 2.0
     LOGGER.info(

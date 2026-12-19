@@ -20,6 +20,8 @@ INSTAGRAM_API_BASE = "https://graph.facebook.com/v22.0"
 INSTAGRAM_REFRESH_URL = "https://graph.instagram.com/refresh_access_token"
 USER_ID_PATTERN = re.compile(r"^(?:me|\d{1,30})$")
 META_RATE_LIMIT_CODES = frozenset({4, 17, 32, 613})  # Official Meta Graph/Threads rate-limit codes.
+META_TRANSIENT_CODES = frozenset({1, 2})  # Official Meta Graph temporary server-side error codes.
+TRANSIENT_HTTP_STATUSES = frozenset({408, 500, 502, 503, 504})
 
 
 def require_meta_credentials(user_env: str, token_env: str) -> tuple[str, str]:
@@ -45,14 +47,31 @@ def wait_for_container(
 ) -> None:
     """Wait briefly for Meta media/link container processing to finish."""
     for attempt in range(max_attempts):
-        resp = requests.get(
-            f"{base_url}/{creation_id}",
-            params={"fields": fields},
-            headers={"Authorization": f"Bearer {access_token}"},
-            timeout=HTTP_TIMEOUT,
-        )
-        resp.raise_for_status()
-        payload = resp.json()
+        try:
+            resp = requests.get(
+                f"{base_url}/{creation_id}",
+                params={"fields": fields},
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=HTTP_TIMEOUT,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        except (requests.RequestException, ValueError) as error:
+            if attempt < max_attempts - 1 and (
+                isinstance(error, ValueError) or is_transient_http_error(error)
+            ):
+                LOGGER.warning(
+                    "[6/6 %s] Container %s poll %d/%d transient error (%s); retrying in %.1fs...",
+                    platform,
+                    creation_id,
+                    attempt + 1,
+                    max_attempts,
+                    type(error).__name__,
+                    delay_seconds,
+                )
+                time.sleep(delay_seconds)
+                continue
+            raise
         raw_status = payload.get("status_code") if "status_code" in payload else payload.get("status", "")
         status = str(raw_status or "").upper()
         LOGGER.info(
@@ -129,3 +148,89 @@ def is_meta_rate_limit_response(resp: requests.Response) -> bool:
     code = err.get("code")
     subcode = err.get("error_subcode")
     return code in META_RATE_LIMIT_CODES or subcode == 2207051
+
+
+def is_meta_auth_error(error: Exception) -> bool:
+    """Return True when an HTTPError indicates an expired or invalid Meta OAuth token."""
+    if not isinstance(error, requests.HTTPError) or error.response is None:
+        return False
+    if error.response.status_code == 401:
+        return True
+    try:
+        payload = error.response.json()
+    except ValueError:
+        return False
+    err = payload.get("error") if isinstance(payload, dict) else None
+    return isinstance(err, dict) and err.get("code") == 190
+
+
+def is_transient_http_error(error: Exception) -> bool:
+    """Classify retryable network/5xx/Meta-transient errors (never retries rate limits or auth errors)."""
+    if isinstance(error, (requests.Timeout, requests.ConnectionError)):
+        return True
+    if not isinstance(error, requests.HTTPError) or error.response is None:
+        return False
+    resp = error.response
+    if is_meta_rate_limit_response(resp) or is_meta_auth_error(error):
+        return False
+    if resp.status_code in TRANSIENT_HTTP_STATUSES:
+        return True
+    try:
+        payload = resp.json()
+    except ValueError:
+        return False
+    err = payload.get("error") if isinstance(payload, dict) else None
+    return isinstance(err, dict) and (err.get("is_transient") is True or err.get("code") in META_TRANSIENT_CODES)
+
+
+def is_transient_publish_http_error(error: requests.HTTPError) -> bool:
+    """Detect transient 5xx/server errors from publish endpoints that warrant live-feed verification."""
+    if error.response is None:
+        return False
+    if error.response.status_code in TRANSIENT_HTTP_STATUSES:
+        return True
+    try:
+        payload = error.response.json()
+    except ValueError:
+        return False
+    err = payload.get("error") if isinstance(payload, dict) else None
+    return isinstance(err, dict) and (err.get("is_transient") is True or err.get("code") in META_TRANSIENT_CODES)
+
+
+def post_container_with_retry(
+    url: str,
+    *,
+    data: dict[str, str],
+    timeout: float,
+    platform: str,
+    label: str,
+    post_fn=requests.post,
+    sleep_fn=time.sleep,
+    max_attempts: int = 3,
+    base_delay: float = 2.0,
+) -> requests.Response:
+    """Create a Meta media/text container with safe backoff retries on transient errors only.
+
+    NEVER use this helper for ``threads_publish`` or ``media_publish`` (which can double-post).
+    """
+    for attempt in range(max_attempts):
+        try:
+            resp = post_fn(url, data=data, timeout=timeout)
+            resp.raise_for_status()
+            return resp
+        except requests.RequestException as error:
+            if attempt < max_attempts - 1 and is_transient_http_error(error):
+                wait_s = base_delay * (2 ** attempt)
+                LOGGER.warning(
+                    "[6/6 %s] %s container create attempt %d/%d failed (%s); retrying in %.1fs...",
+                    platform,
+                    label,
+                    attempt + 1,
+                    max_attempts,
+                    type(error).__name__,
+                    wait_s,
+                )
+                sleep_fn(wait_s)
+                continue
+            raise
+    raise RuntimeError(f"{platform} container creation exhausted retries.")

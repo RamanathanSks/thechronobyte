@@ -431,10 +431,12 @@ class DailyPipelineTests(unittest.TestCase):
         post_responses = [
             self.response({"id": "container-1"}),
             self.response({"id": "post-1"}),
-            requests.Timeout("reply failed"),
+            requests.Timeout("reply failed 1"),
+            requests.Timeout("reply failed 2"),
         ]
         with (
             patch.object(threads_pub.requests, "post", side_effect=post_responses),
+            patch.object(threads_pub.time, "sleep"),
             patch.object(meta.requests, "get", return_value=self.response({"status": "FINISHED"})),
             self.assertLogs(threads_pub.LOGGER, level="WARNING") as logs,
         ):
@@ -1153,6 +1155,185 @@ class DailyPipelineTests(unittest.TestCase):
         self.assertIn("Apple", entities)
         self.assertNotIn("Leaves Apple", entities)
         self.assertNotIn("Production Delay", entities)
+
+    def test_wait_for_container_survives_transient_poll_errors_and_fails_fast_on_auth(self):
+        with (
+            patch.object(
+                meta.requests,
+                "get",
+                side_effect=[
+                    self.response({"error": {"message": "Bad Gateway"}}, status=502),
+                    requests.ReadTimeout("brief poll blip"),
+                    self.response({"status": "FINISHED"}),
+                ],
+            ) as get,
+            patch.object(meta.time, "sleep") as sleep,
+        ):
+            meta.wait_for_container("c-resilient", "tok", max_attempts=5, delay_seconds=1.5)
+        self.assertEqual(get.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+        with (
+            patch.object(
+                meta.requests,
+                "get",
+                return_value=self.response({"error": {"code": 190, "message": "Token expired"}}, status=401),
+            ) as get,
+            patch.object(meta.time, "sleep") as sleep,
+        ):
+            with self.assertRaises(requests.HTTPError):
+                meta.wait_for_container("c-auth", "tok", max_attempts=5, delay_seconds=1.5)
+        get.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_threads_container_retries_transient_503_drops_bad_topic_tag_and_recovers_publish_502(self):
+        self.credentials()
+        # 1) Transient 503 on container creation retries safely; 502 on threads_publish verifies live post without retrying publish.
+        with (
+            patch.object(
+                threads_pub.requests,
+                "post",
+                side_effect=[
+                    self.response({"error": {"message": "Upstream unavailable"}}, status=503),
+                    self.response({"id": "c-ok-1"}),
+                    self.response({"error": {"message": "Bad Gateway"}}, status=502),
+                ],
+            ) as post,
+            patch.object(
+                requests,
+                "get",
+                side_effect=[
+                    self.response({"status": "FINISHED"}),
+                    self.response({"status": "PUBLISHED"}),
+                    self.response({"data": [{"id": "live-502-thread", "text": "Resilient tech news update."}]}),
+                ],
+            ),
+            patch.object(threads_pub.time, "sleep") as sleep,
+        ):
+            post_id = threads_pub.post_to_threads("Resilient tech news update.", self.topic["source_url"], topic_tag="AI")
+        self.assertEqual(post_id, "live-502-thread")
+        self.assertEqual(post.call_count, 3)  # 2 create attempts + 1 publish (NEVER retried)
+        sleep.assert_called_once()
+
+        # 2) HTTP 400 with topic_tag retries once cleanly without topic_tag.
+        with (
+            patch.object(
+                threads_pub.requests,
+                "post",
+                side_effect=[
+                    self.response({"error": {"code": 100, "message": "Invalid topic_tag"}}, status=400),
+                    self.response({"id": "c-no-tag"}),
+                    self.response({"id": "post-no-tag"}),
+                ],
+            ) as post,
+            patch.object(meta.requests, "get", return_value=self.response({"status": "FINISHED"})),
+            patch.object(threads_pub.time, "sleep"),
+        ):
+            post_id = threads_pub.post_to_threads("Clean post text.", self.topic["source_url"], topic_tag="Weird Tag")
+        self.assertEqual(post_id, "post-no-tag")
+        self.assertIn("topic_tag", post.call_args_list[0].kwargs["data"])
+        self.assertNotIn("topic_tag", post.call_args_list[1].kwargs["data"])
+
+    def test_instagram_container_retries_transient_503_and_publish_502_recovers_live_post(self):
+        os.environ["IG_USER_ID"] = "17841400001234"
+        os.environ["IG_ACCESS_TOKEN"] = "secret-ig-tok"
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with (
+            patch.object(
+                ig_pub.requests,
+                "post",
+                side_effect=[
+                    self.response({"error": {"message": "Service Unavailable"}}, status=503),
+                    self.response({"id": "ig-c-resilient"}),
+                    self.response({"error": {"message": "Bad Gateway"}}, status=502),
+                ],
+            ) as post,
+            patch.object(
+                requests,
+                "get",
+                side_effect=[
+                    self.response({"status_code": "FINISHED"}),
+                    self.response({"status_code": "PUBLISHED"}),
+                    self.response({
+                        "data": [{"id": "live-ig-502", "caption": "Headline body\n\nDetails", "timestamp": now_iso}]
+                    }),
+                ],
+            ),
+            patch.object(ig_pub.time, "sleep"),
+        ):
+            media_id = ig_pub.post_to_instagram("https://cdn.example.com/card.jpg", "Headline body\n\nDetails")
+        self.assertEqual(media_id, "live-ig-502")
+        self.assertEqual(post.call_count, 3)  # 2 create attempts + 1 media_publish (NEVER retried)
+
+    def test_github_media_upload_retries_409_conflict_and_refreshes_sha(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            card = Path(tmpdir) / "20261219-retry.jpg"
+            card.write_bytes(b"fakejpeg")
+            with (
+                patch.object(
+                    media_host.requests,
+                    "get",
+                    side_effect=[
+                        self.response({"ref": "refs/heads/ig-media"}, status=200),
+                        self.response({}, status=404),
+                        self.response({"sha": "fresh-sha-99"}, status=200),
+                    ],
+                ),
+                patch.object(
+                    media_host.requests,
+                    "put",
+                    side_effect=[
+                        self.response({"message": "Conflict"}, status=409),
+                        self.response({"content": {"sha": "done-sha"}}, status=200),
+                    ],
+                ) as put,
+                patch.object(media_host.time, "sleep"),
+            ):
+                url = media_host._upload_to_github_media(card, "RamanathanSks/thechronobyte", "gh-tok")
+            self.assertTrue(url.endswith("/cards/20261219-retry.jpg"))
+            self.assertEqual(put.call_count, 2)
+            self.assertNotIn("sha", put.call_args_list[0].kwargs["json"])
+            self.assertEqual(put.call_args_list[1].kwargs["json"]["sha"], "fresh-sha-99")
+
+    def test_instagram_reel_local_render_failure_falls_back_to_carousel_safely(self):
+        os.environ.update({
+            "DRY_RUN": "false",
+            "ENABLE_THREADS": "false",
+            "ENABLE_INSTAGRAM": "true",
+            "IG_POST_FORMAT": "reel",
+            "CHECK_META_LIMITS": "false",
+        })
+        with (
+            patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic),
+            patch.object(
+                pipeline,
+                "publish_instagram_reel",
+                side_effect=pipeline.ReelRenderError("Local Reel render failed before upload: ffmpeg boom"),
+            ) as pub_reel,
+            patch.object(pipeline, "publish_instagram_card", return_value="ig-fallback-carousel") as pub_card,
+            self.assertLogs(pipeline.LOGGER, level="WARNING") as logs,
+        ):
+            rc = cli.main([])
+        self.assertEqual(rc, 0)
+        pub_reel.assert_called_once()
+        pub_card.assert_called_once()
+        self.assertIn("carousel", " ".join(logs.output).lower())
+
+        # Meta API publish errors must NEVER fall back to carousel (prevents double-posting / bypassing limits).
+        with (
+            patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic),
+            patch.object(
+                pipeline,
+                "publish_instagram_reel",
+                side_effect=requests.HTTPError(
+                    response=self.response({"error": {"code": 190, "message": "Token expired"}}, status=401)
+                ),
+            ),
+            patch.object(pipeline, "publish_instagram_card") as pub_card_no,
+        ):
+            rc2 = cli.main([])
+        self.assertEqual(rc2, 1)
+        pub_card_no.assert_not_called()
 
 
 if __name__ == "__main__":

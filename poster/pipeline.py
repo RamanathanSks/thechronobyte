@@ -56,10 +56,12 @@ from poster.publish.media_host import (
     resolve_card_image_url,
     resolve_reel_media_urls,
 )
+from poster.publish.meta import is_meta_auth_error
 from poster.publish.threads import publish_thread
 from poster.render.carousel.builder import render_news_card, render_news_carousel
 from poster.render.reel.renderer import render_news_reel
 from poster.reporting import (
+    emit_github_annotation,
     format_runtime_error,
     log_pipeline_config,
     write_github_step_summary,
@@ -68,6 +70,10 @@ from poster.reporting import (
 LOGGER = logging.getLogger(__name__)
 
 _MB = 1024.0 * 1024.0
+
+
+class ReelRenderError(RuntimeError):
+    """Raised strictly when local Reel rendering fails BEFORE any Meta API call."""
 
 
 # --------------------------------------------------------------------------- options & state
@@ -220,7 +226,10 @@ def publish_instagram_reel(topic: dict, caption: str, source_images: list[dict] 
         video_path = Path(tmpdir) / f"{stem}.mp4"
         cover_path = Path(tmpdir) / f"{stem}-cover.jpg"
         if not explicit_video_url:
-            _render_reel(topic, video_path, cover_path, source_images, script)
+            try:
+                _render_reel(topic, video_path, cover_path, source_images, script)
+            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+                raise ReelRenderError(f"Local Reel render failed before upload: {error}") from error
         video_url, cover_url = resolve_reel_media_urls(video_path, cover_path)
 
     media_id = post_instagram_reel(video_url, caption, cover_url=cover_url, share_to_feed=True)
@@ -367,9 +376,15 @@ def _publish_threads(bundle: StoryBundle, check_limits: bool) -> tuple[str, bool
         return f"Skipped ({reason})", True
     try:
         post_ids = publish_thread(bundle.posts, bundle.topic["source_url"], topic_tag=bundle.topic_tag)
-    except (requests.RequestException, ValueError) as error:
+    except (requests.RequestException, ValueError, RuntimeError, OSError) as error:
         detail = format_runtime_error(error)
         LOGGER.error("Threads publish failed: %s", detail)
+        if is_meta_auth_error(error):
+            emit_github_annotation(
+                "error",
+                "THREADS_ACCESS_TOKEN expired or invalid. Refresh locally via 'python -m poster --refresh-token' "
+                "and update the GitHub Actions secret.",
+            )
         return f"Failed ({detail})", False
     LOGGER.info(
         "Posted successfully to Threads (%s part(s), root ID: %s, topic: %s).",
@@ -386,15 +401,36 @@ def _publish_instagram(bundle: StoryBundle, options: RunOptions, check_limits: b
         return f"Skipped ({reason})", True
     try:
         if options.ig_format == "reel":
-            ig_id = publish_instagram_reel(bundle.topic, bundle.ig_caption, source_images=bundle.source_images)
-            LOGGER.info("Posted successfully to Instagram Reels (media ID: %s).", ig_id)
-            return f"Published 45s Reel (media ID `{ig_id}`)", True
+            try:
+                ig_id = publish_instagram_reel(bundle.topic, bundle.ig_caption, source_images=bundle.source_images)
+                LOGGER.info("Posted successfully to Instagram Reels (media ID: %s).", ig_id)
+                return f"Published 45s Reel (media ID `{ig_id}`)", True
+            except ReelRenderError as render_err:
+                # Safe fallback: Meta was never contacted yet, so switching to carousel cannot double-post.
+                LOGGER.warning(
+                    "Instagram Reel rendering failed before upload (%s); falling back to visual carousel.",
+                    render_err,
+                )
+                emit_github_annotation(
+                    "warning",
+                    "Instagram Reel render failed before upload; automatically published visual carousel fallback.",
+                )
+                fallback_caption = generate_instagram_caption(bundle.topic)
+                ig_id = publish_instagram_card(bundle.topic, fallback_caption, source_images=bundle.source_images)
+                LOGGER.info("Posted successfully to Instagram via carousel fallback (media ID: %s).", ig_id)
+                return f"Published carousel fallback after Reel render issue (media ID `{ig_id}`)", True
         ig_id = publish_instagram_card(bundle.topic, bundle.ig_caption, source_images=bundle.source_images)
         LOGGER.info("Posted successfully to Instagram (media ID: %s).", ig_id)
         return f"Published (media ID `{ig_id}`)", True
     except (requests.RequestException, ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
         detail = format_runtime_error(error)
         LOGGER.error("Instagram publish failed: %s", detail)
+        if is_meta_auth_error(error):
+            emit_github_annotation(
+                "error",
+                "IG_ACCESS_TOKEN expired or invalid. Refresh locally via 'python -m poster --refresh-ig-token' "
+                "and update the GitHub Actions secret.",
+            )
         return f"Failed ({detail})", False
 
 
@@ -408,7 +444,20 @@ def run_daily(started: float) -> int:
         ig_format=options.ig_format,
     )
 
-    topic = get_topic_of_the_day()
+    try:
+        topic = get_topic_of_the_day()
+    except (requests.RequestException, ValueError, RuntimeError, OSError) as error:
+        detail = format_runtime_error(error)
+        write_github_step_summary(
+            dry_run=options.dry_run,
+            elapsed_s=time.monotonic() - started,
+            topic=None,
+            threads_status=f"Aborted during feed selection ({detail})",
+            ig_status=f"Aborted during feed selection ({detail})",
+            posts=[],
+            ig_caption="",
+        )
+        raise
     if topic is None:
         write_github_step_summary(
             dry_run=options.dry_run,
@@ -422,7 +471,20 @@ def run_daily(started: float) -> int:
         LOGGER.info("Pipeline completed in %.2fs (no qualifying story).", time.monotonic() - started)
         return 0
 
-    bundle = build_story_bundle(topic, options)
+    try:
+        bundle = build_story_bundle(topic, options)
+    except (requests.RequestException, ValueError, RuntimeError, OSError) as error:
+        detail = format_runtime_error(error)
+        write_github_step_summary(
+            dry_run=options.dry_run,
+            elapsed_s=time.monotonic() - started,
+            topic=topic,
+            threads_status=f"Aborted during story prep ({detail})",
+            ig_status=f"Aborted during story prep ({detail})",
+            posts=[],
+            ig_caption="",
+        )
+        raise
 
     if options.dry_run:
         threads_status, ig_status = _preview(bundle, options)

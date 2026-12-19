@@ -14,6 +14,10 @@ from poster.publish.meta import (
     THREADS_API_BASE,
     THREADS_REFRESH_URL,
     USER_ID_PATTERN,
+    is_meta_auth_error,
+    is_meta_rate_limit_response,
+    is_transient_publish_http_error,
+    post_container_with_retry,
     refresh_meta_token,
     require_meta_credentials,
     wait_for_container,
@@ -109,18 +113,50 @@ def post_to_threads(
         container_payload.get("topic_tag", "-"),
         "yes" if link_url else "no",
     )
-    container_resp = requests.post(
-        f"{THREADS_API_BASE}/{user_id}/threads",
-        data=container_payload,
-        timeout=HTTP_TIMEOUT,
-    )
-    container_resp.raise_for_status()
+    try:
+        container_resp = post_container_with_retry(
+            f"{THREADS_API_BASE}/{user_id}/threads",
+            data=container_payload,
+            timeout=HTTP_TIMEOUT,
+            platform="Threads",
+            label="reply" if reply_to_id else "root",
+            post_fn=requests.post,
+            sleep_fn=time.sleep,
+            max_attempts=2 if reply_to_id else 3,
+        )
+    except requests.HTTPError as error:
+        resp = error.response
+        if (
+            "topic_tag" in container_payload
+            and resp is not None
+            and resp.status_code == 400
+            and not is_meta_auth_error(error)
+            and not is_meta_rate_limit_response(resp)
+        ):
+            LOGGER.warning(
+                "[6/6 Threads] Container create rejected with HTTP 400 while topic_tag=%r was set; "
+                "retrying once without topic_tag.",
+                container_payload["topic_tag"],
+            )
+            fallback_payload = {k: v for k, v in container_payload.items() if k != "topic_tag"}
+            container_resp = post_container_with_retry(
+                f"{THREADS_API_BASE}/{user_id}/threads",
+                data=fallback_payload,
+                timeout=HTTP_TIMEOUT,
+                platform="Threads",
+                label="root (no topic_tag)",
+                post_fn=requests.post,
+                sleep_fn=time.sleep,
+                max_attempts=2,
+            )
+        else:
+            raise
     creation_id = container_resp.json().get("id")
     if not creation_id:
         raise ValueError("Threads did not return a container ID.")
     LOGGER.info("[6/6 Threads] Created container ID=%s (HTTP %s).", creation_id, container_resp.status_code)
 
-    wait_for_container(str(creation_id), access_token)
+    wait_for_container(str(creation_id), access_token, max_attempts=10, delay_seconds=2.0)
 
     LOGGER.info("[6/6 Threads] Publishing container ID=%s...", creation_id)
     try:
@@ -138,15 +174,26 @@ def post_to_threads(
             raise ValueError("Threads did not return a post ID; check Threads before retrying.")
         LOGGER.info("[6/6 Threads] Published post ID=%s (HTTP %s).", post_id, publish_resp.status_code)
         return str(post_id)
-    except requests.Timeout:
+    except (requests.Timeout, requests.ConnectionError) as error:
         # Never retry threads_publish blindly (can double-post); check whether Meta published server-side.
         recovered = _verify_threads_publish_after_timeout(user_id, access_token, str(creation_id), post_text)
         if recovered:
             LOGGER.warning(
-                "[6/6 Threads] threads_publish timed out waiting for HTTP response, but verified post is LIVE (ID=%s).",
+                "[6/6 Threads] threads_publish hit %s waiting for HTTP response, but verified post is LIVE (ID=%s).",
+                type(error).__name__,
                 recovered,
             )
             return recovered
+        raise
+    except requests.HTTPError as error:
+        if is_transient_publish_http_error(error):
+            recovered = _verify_threads_publish_after_timeout(user_id, access_token, str(creation_id), post_text)
+            if recovered:
+                LOGGER.warning(
+                    "[6/6 Threads] threads_publish returned transient HTTP error, but verified post is LIVE (ID=%s).",
+                    recovered,
+                )
+                return recovered
         raise
 
 

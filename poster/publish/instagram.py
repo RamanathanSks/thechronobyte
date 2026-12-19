@@ -14,6 +14,8 @@ from poster.news.parsing import parse_date
 from poster.publish.meta import (
     INSTAGRAM_API_BASE,
     INSTAGRAM_REFRESH_URL,
+    is_transient_publish_http_error,
+    post_container_with_retry,
     refresh_meta_token,
     require_meta_credentials,
     wait_for_container,
@@ -40,12 +42,16 @@ def _create_instagram_container(
     delay_seconds: float = 3.0,
 ) -> str:
     """Create one Instagram Graph API media container, wait until FINISHED, and return its ID."""
-    container_resp = requests.post(
+    container_resp = post_container_with_retry(
         f"{INSTAGRAM_API_BASE}/{user_id}/media",
         data={**payload, "access_token": access_token},
         timeout=HTTP_TIMEOUT,
+        platform="Instagram",
+        label=label,
+        post_fn=requests.post,
+        sleep_fn=time.sleep,
+        max_attempts=3,
     )
-    container_resp.raise_for_status()
     creation_id = container_resp.json().get("id")
     if not creation_id:
         raise ValueError("Instagram did not return a container ID.")
@@ -166,12 +172,22 @@ def _publish_instagram_container(
                 "Instagram media_publish blocked with Meta subcode=2207051 (anti-spam integrity filter) "
                 "and post was not found on the feed. Check Instagram App -> Settings -> Account Status."
             ) from error
+        if is_transient_publish_http_error(error):
+            recovered = _verify_instagram_publish(user_id, access_token, str(creation_id), caption=caption)
+            if recovered:
+                LOGGER.warning(
+                    "[6/6 Instagram] media_publish returned transient HTTP error, "
+                    "but verified post is LIVE on Instagram (media ID=%s).",
+                    recovered,
+                )
+                return recovered
         raise
-    except requests.Timeout:
+    except (requests.Timeout, requests.ConnectionError) as error:
         recovered = _verify_instagram_publish(user_id, access_token, str(creation_id), caption=caption)
         if recovered:
             LOGGER.warning(
-                "[6/6 Instagram] media_publish timed out, but verified post is LIVE on Instagram (media ID=%s).",
+                "[6/6 Instagram] media_publish hit %s, but verified post is LIVE on Instagram (media ID=%s).",
+                type(error).__name__,
                 recovered,
             )
             return recovered
@@ -288,7 +304,7 @@ def post_instagram_reel(
         access_token,
         payload,
         label="REEL",
-        max_attempts=24,
+        max_attempts=36,
         delay_seconds=5.0,
     )
     return _publish_instagram_container(user_id, access_token, creation_id, caption=caption)
