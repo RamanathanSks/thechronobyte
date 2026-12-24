@@ -186,9 +186,9 @@ class ReelsPipelineTests(unittest.TestCase):
             self.assertEqual(len(audio_info["beat_windows"]), 6)
             self.assertGreater(len(audio_info["word_timings"]), 80)
             total_dur = audio_info["total_duration"]
-            # Calm ~45s pacing lands cleanly between 38s and 56s.
-            self.assertGreaterEqual(total_dur, 38.0)
-            self.assertLessEqual(total_dur, 56.0)
+            # Normal conversational pacing (~2.55 wps) lands cleanly between 34s and 52s.
+            self.assertGreaterEqual(total_dur, 34.0)
+            self.assertLessEqual(total_dur, 52.0)
             self.assertAlmostEqual(audio_info["beat_windows"][0][0], 0.0, places=2)
             self.assertAlmostEqual(audio_info["beat_windows"][-1][1], total_dur, places=2)
             for s, e in audio_info["beat_windows"]:
@@ -679,6 +679,53 @@ class ReelsPipelineTests(unittest.TestCase):
                 self.assertTrue(st.get("continue-on-error"), f"Step {st.get('name')} must have continue-on-error: true")
         except ImportError:
             pass
+
+    def test_reel_voice_rate_defaults_to_normal_speed_and_honors_override(self):
+        os.environ.pop("REEL_VOICE_RATE", None)
+        self.assertEqual(reel_audio.resolve_voice_rate(), "+0%")
+
+        os.environ["REEL_VOICE_RATE"] = "0%"
+        self.assertEqual(reel_audio.resolve_voice_rate(), "+0%")
+        os.environ["REEL_VOICE_RATE"] = "+5%"
+        self.assertEqual(reel_audio.resolve_voice_rate(), "+5%")
+        os.environ["REEL_VOICE_RATE"] = "-5%"
+        self.assertEqual(reel_audio.resolve_voice_rate(), "-5%")
+        os.environ["REEL_VOICE_RATE"] = "superfast"
+        self.assertEqual(reel_audio.resolve_voice_rate(), "+0%")
+        os.environ.pop("REEL_VOICE_RATE", None)
+
+        topic = _make_sample_topic()
+        script = reel_script.build_local_reel_script(topic)
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            voice_wav = work_dir / "voice_48k.wav"
+
+            def _fake_convert(_ffmpeg, _src, dst):
+                dst.write_bytes(b"RIFF")
+                return 39.5
+
+            with (
+                patch.object(
+                    reel_audio,
+                    "_synthesize_edge_tts",
+                    return_value=[{"start": 0.0, "end": 0.4, "word": "Hello"}],
+                ) as edge_mock,
+                patch.object(reel_audio, "_convert_to_wav48", side_effect=_fake_convert),
+            ):
+                info = reel_audio.synthesize_voiceover_and_timings(
+                    script, work_dir, "ffmpeg", allow_network=True
+                )
+            self.assertEqual(edge_mock.call_args.kwargs["rate_str"], "+0%")
+            self.assertEqual(info["voice_wav"], voice_wav)
+            self.assertTrue(info["provider"].startswith("edge-tts:"))
+
+    def test_hyperframes_fallback_year_tag_is_dynamic(self):
+        topic = _make_sample_topic()
+        topic["published"] = datetime(2028, 3, 10, 12, 0, tzinfo=timezone.utc)
+        topic["matched_trends"] = []
+        facts = hyperframes_builder._extract_story_facts(topic, [], [])
+        self.assertIn("2028", facts["tags"])
+        self.assertNotIn("2026", facts["tags"])
 
 
 if __name__ == "__main__":

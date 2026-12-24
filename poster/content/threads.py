@@ -9,7 +9,7 @@ import time
 
 import requests
 
-from poster.ai.llm import GROQ_MODEL, call_groq
+from poster.ai.llm import GROQ_MODEL, call_groq, resolve_groq_model
 from poster.config import MAX_POST_LENGTH, parse_bool_env
 from poster.content.context import extract_crisp_points, story_source_material
 from poster.content.discussion import pick_discussion_question
@@ -176,7 +176,7 @@ def generate_thread(topic: dict) -> list[str]:
         weights = [f"{post_weight(p)}/{MAX_POST_LENGTH}" for p in parts]
         LOGGER.info(
             "[3/6 Copy] Threads Groq (%s) ready | parts=%d | weights=%s | %.2fs.",
-            GROQ_MODEL,
+            resolve_groq_model(GROQ_MODEL),
             len(parts),
             weights,
             time.monotonic() - started,

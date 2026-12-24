@@ -9,7 +9,7 @@ import time
 
 import requests
 
-from poster.ai.llm import GROQ_MODEL, call_groq
+from poster.ai.llm import GROQ_MODEL, call_groq, resolve_groq_model
 from poster.config import MAX_IG_CAPTION_LENGTH, parse_bool_env
 from poster.content.context import extract_crisp_points, story_source_material
 from poster.content.discussion import pick_discussion_question
@@ -313,7 +313,7 @@ def generate_instagram_caption(topic: dict) -> str:
         first_line = caption.splitlines()[0] if caption else ""
         LOGGER.info(
             "[3/6 Copy] Instagram Groq (%s) caption ready | hook=%d/125 chars | total=%d/%d | %.2fs.",
-            GROQ_MODEL,
+            resolve_groq_model(GROQ_MODEL),
             len(first_line),
             len(caption),
             MAX_IG_CAPTION_LENGTH,

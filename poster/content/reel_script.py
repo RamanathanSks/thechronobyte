@@ -650,8 +650,8 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         "1. DO NOT READ OR COPY-PASTE THE SOURCE ARTICLE VERBATIM! Rewrite the story in YOUR OWN calm, conversational "
         "creator voice as if explaining why it matters to a friend. Use natural engaging bridges ('Hold on —', "
         "'Here is what actually changed...', 'Digging into the details...', 'Here is why this matters to you...', 'Now here is the catch...').\n"
-        "2. EXACT 45-SECOND CALM PACING: Total spoken script across ALL 6 beats combined MUST be **95 to 112 words** "
-        "(roughly 14-20 words per beat) so a calm, unhurried narrator delivers a clear ~42 to 46 second explainer.\n"
+        "2. NATURAL CONVERSATIONAL PACING: Total spoken script across ALL 6 beats combined MUST be **95 to 112 words** "
+        "(roughly 14-20 words per beat) so a clear, natural-paced narrator delivers a crisp ~38 to 45 second explainer.\n"
         "3. PICK A FRESH VISUAL TEMPLATE: Choose the best matching visual 'template' from:\n"
         "   - studio_glass (MKBHD frosted glass)\n"
         "   - bold_flash (Pubity/Complex marker highlights)\n"
@@ -1041,7 +1041,7 @@ def direct_reel(topic: dict, *, allow_ai: bool = True) -> dict[str, Any]:
 
 
 def prepare_reel_direction(topic: dict, *, allow_ai: bool | None = None) -> dict:
-    """Generate and attach a validated 5-beat 15s Reel script on topic['reel_script']."""
+    """Generate and attach a validated 6-beat 45s Reel script on topic['reel_script']."""
 
     strict_mode = parse_bool_env("STRICT_SOURCE_MODE", "true") == "true"
     use_ai = (not strict_mode) if allow_ai is None else allow_ai

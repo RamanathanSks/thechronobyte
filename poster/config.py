@@ -77,7 +77,7 @@ def should_allow_network_tts() -> bool:
 
 
 def resolve_ig_post_format(now: datetime | None = None) -> str:
-    """Resolve Instagram format: 'carousel', 'reel', or 'alternate' (morning carousel / evening 15s Reel)."""
+    """Resolve Instagram format: 'carousel', 'reel', or 'alternate' (morning carousel / evening 45s Reel)."""
     raw = os.getenv("IG_POST_FORMAT", "carousel").strip().lower() or "carousel"
     if raw in {"carousel", "reel"}:
         return raw

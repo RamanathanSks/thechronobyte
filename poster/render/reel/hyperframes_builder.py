@@ -14,7 +14,7 @@ import json
 import os
 import re
 import shutil
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -81,9 +81,8 @@ def pick_cinema_style(topic: dict, reel_script: dict[str, Any]) -> str:
     if any(k in text_blob for k in (
         "iphone", "ios ", "android", "pixel ", "galaxy ", "oneplus", "smartphone",
         "phone", "mobile", "watch", "earbuds", "snapdragon",
-    )):
-        if not any(k in text_blob for k in ("linux desktop", "thin client", "windows")):
-            return "kinetic_phone_glow"
+    )) and not any(k in text_blob for k in ("linux desktop", "thin client", "windows")):
+        return "kinetic_phone_glow"
 
     # 4) Hardware, CPUs, GPUs, Chips, Space/NASA, Speed Benchmarks -> Midnight Blueprint CAD HUD!
     if any(k in text_blob for k in (
@@ -154,7 +153,9 @@ def _extract_story_facts(topic: dict, beats: list[dict[str, Any]], beat_files: l
         cl = re.sub(r"[^a-z0-9-]+", "-", str(t).lower()).strip("-")
         if cl and cl not in tags:
             tags.append(cl)
-    for fb in (re.sub(r"[^a-z0-9-]+", "-", brand.lower()).strip("-"), "tech", "verified", "2026"):
+    pub_dt = topic.get("published")
+    year_tag = str(pub_dt.year if isinstance(pub_dt, datetime) else datetime.now(timezone.utc).year)
+    for fb in (re.sub(r"[^a-z0-9-]+", "-", brand.lower()).strip("-"), "tech", "verified", year_tag):
         if fb and fb not in tags:
             tags.append(fb)
 
