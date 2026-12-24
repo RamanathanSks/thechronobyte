@@ -58,8 +58,9 @@ Instagram's Graph API requires public HTTPS URLs for images and Reel videos. Res
 | `ALLOW_REMOTE_FONTS` | `true` | `false` disables Google Fonts network stylesheet links (used in offline tests). |
 | `CHROME_BIN` | *(empty)* | Explicit path to Chrome/Chromium binary (auto-detected if omitted). |
 | `FFMPEG_BIN` | *(empty)* | Explicit path to FFmpeg binary (falls back to `imageio-ffmpeg`). |
-| `REEL_ENGINE` | `auto` | `auto` (HyperFrames 5-world studio with FFmpeg fallback), `hyperframes`, or `ffmpeg`. |
-| `REEL_CINEMA_STYLE` | *(empty)* | Force a HyperFrames world (`cinema_trailer_3d`, `paper_docu_vox`, `neon_hud_hardware`, `apple_keynote_3d`, `kinetic_phone_glow`). |
+| `REEL_ENGINE` | `auto` | `auto` (HyperFrames dynamic studio with FFmpeg fallback), `hyperframes`, or `ffmpeg`. |
+| `REEL_DELIVERY_STYLE` | auto | Optional override for the 10 news-mapped delivery styles (`breaking_hot_buzz`, `sensitive_serious`, `casual_friend`, `funny_playful`, `rumor_detective`, `versus_debate`, `hype_drop`, `deep_lab_nerdy`, `future_moonshot`, `builder_hacker`). |
+| `REEL_CINEMA_STYLE` | `dynamic` | `dynamic` synthesizes a unique zero-preset video template per story; optionally force a legacy world (`cinema_trailer_3d`, `paper_docu_vox`, `neon_hud_hardware`, `apple_keynote_3d`, `kinetic_phone_glow`). |
 | `HYPERFRAMES_QUALITY` | `standard` | HyperFrames capture quality (`draft`, `standard`, or `high`). |
 | `HYPERFRAMES_WORKERS` | auto | Explicit worker count (`1`–`8`) for HyperFrames rendering (CI defaults to `--low-memory-mode`). |
 | `HYPERFRAMES_STUDIO_DIR` | `hyperframes_studio` | Override path to the Node.js HyperFrames studio directory. |

@@ -43,7 +43,7 @@ poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
 | **Content & Copy (`poster/content/`)** | `context.py` | Clean context blocks & high-signal bullet extraction |
 | | `discussion.py` | Topic-tailored closing questions |
 | | `storyboard.py` | Carousel creative direction (local deterministic + optional Gemini/Groq) |
-| | `reel_script.py` | 45-second 6-beat Reel scripting (template, mood, voice, spoken lines) |
+| | `reel_script.py`, `reel_styles.py` | 10 dynamic Reel delivery styles (buzz, sensitive, casual, funny, detective, versus, hype, lab, future, builder) & interactive 6-beat scripting |
 | | `threads.py` | 1- or 2-part Threads copy within the 500-byte limit |
 | | `instagram.py` | Carousel & Reel captions + dynamic hashtag selection |
 | **Rendering (`poster/render/`)** | `browser.py` | Headless Chrome/Chromium discovery & shared HTML helpers |
@@ -53,8 +53,9 @@ poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
 | | `carousel/html.py` + `styles.css` | Bespoke 7-theme HTML5/CSS3 carousel generator |
 | | `carousel/constants.py`, `primitives.py`, `slides.py` | Offline Pillow carousel renderer |
 | | `reel/renderer.py` | 1080×1920 30 FPS Reel entry point (HyperFrames primary + FFmpeg HUD fallback) |
-| | `reel/hyperframes_engine.py`, `hyperframes_builder.py` | Node.js HyperFrames CLI runner, 5-world routing & Meta-compliant FFmpeg muxing |
-| | `reel/worlds.py`, `device_mockups.py`, `captions_kinetic.py` | 5 GSAP motion-graphics worlds (`cinema_trailer_3d`, `paper_docu_vox`, `neon_hud_hardware`, `apple_keynote_3d`, `kinetic_phone_glow`), 3D MacBook/iPhone mockups & kinetic captions |
+| | `reel/composer.py` | Zero-preset procedural video template synthesizer (8 surfaces × 6 typography × 5 motion × modular per-beat scenes + mid-reel interactive pill) |
+| | `reel/hyperframes_engine.py`, `hyperframes_builder.py` | Node.js HyperFrames CLI runner, dynamic composition builder & Meta-compliant FFmpeg muxing |
+| | `reel/worlds.py`, `device_mockups.py`, `captions_kinetic.py` | Optional explicit legacy worlds, 3D MacBook/iPhone mockups & 5 kinetic caption modes |
 | | `reel/hud.py` + `hud.css` + `themes/*.css` | Transparent 6-theme HTML/CSS Reel HUD plates (FFmpeg fallback path) |
 | | `reel/audio.py` | Normal-speed neural TTS (Edge/Gemini), 4-act synthesized BGM, beat SFX & mastering |
 | **Publishing (`poster/publish/`)** | `meta.py` | Shared Meta Graph credential validation, container polling, token refresh |

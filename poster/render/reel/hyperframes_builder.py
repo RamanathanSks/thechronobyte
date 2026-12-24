@@ -25,12 +25,14 @@ from poster.render.reel.captions_kinetic import (
     group_kinetic_phrases,
     render_captions_markup,
 )
+from poster.render.reel.composer import build_dynamic_world_bundle
 from poster.render.reel.hud import REEL_HEIGHT, REEL_WIDTH
 from poster.render.reel.worlds import CINEMA_STYLES, build_world_bundle
-from poster.utils.seeds import story_seed
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _DEFAULT_STUDIO_DIR = _REPO_ROOT / "hyperframes_studio"
+
+DYNAMIC_STYLE_ID = "dynamic"
 
 
 def find_hyperframes_studio_dir() -> Path | None:
@@ -46,59 +48,16 @@ def find_hyperframes_studio_dir() -> Path | None:
 
 
 def pick_cinema_style(topic: dict, reel_script: dict[str, Any]) -> str:
-    """Choose the visual world that naturally fits the story's domain (zero cookie-cutter clones)."""
+    """Return 'dynamic' (unique procedural template per story) unless an explicit legacy world is forced."""
     env_override = os.getenv("REEL_CINEMA_STYLE", "").strip().lower()
     if env_override in CINEMA_STYLES:
         return env_override
+    if env_override == DYNAMIC_STYLE_ID:
+        return DYNAMIC_STYLE_ID
     explicit = str(reel_script.get("cinema_style") or "").strip().lower()
     if explicit in CINEMA_STYLES:
         return explicit
-
-    seed = story_seed(topic)
-    src_l = str(topic.get("source") or "").lower()
-    text_blob = " ".join([
-        str(topic.get("topic_tag") or ""),
-        str(topic.get("text") or ""),
-        str(topic.get("summary") or ""),
-    ]).lower()
-    blob = f"{src_l} {text_blob}"
-
-    # 1) Gaming, Film, TV adaptations, Consoles -> Full-bleed Anamorphic Cinema Trailer!
-    if any(k in blob for k in (
-        "xbox", "playstation", "nintendo", "halo", "warcraft", "gta ", "doom", "movie",
-        "show", "game", "gaming", "trailer", "polygon", "ign", "pc gamer", "steam", "esports",
-    )):
-        return "cinema_trailer_3d"
-
-    # 2) Rumors, Policy, FTC, Court, Investigations -> Bright Cream Vox Paper Docu!
-    if topic.get("is_rumor") or re.search(
-        r"\b(?:ftc|lawsuit|settlement|antitrust|ban|court|leak|leaks|leaked|rumor|rumors|privacy|policy|regulation|congress|layoff|layoffs)\b",
-        text_blob,
-    ):
-        return "paper_docu_vox"
-
-    # 3) Smartphones, iOS, Android, Wearables -> Volumetric Color Fog + Depth-Layered iPhone Pro!
-    if any(k in text_blob for k in (
-        "iphone", "ios ", "android", "pixel ", "galaxy ", "oneplus", "smartphone",
-        "phone", "mobile", "watch", "earbuds", "snapdragon",
-    )) and not any(k in text_blob for k in ("linux desktop", "thin client", "windows")):
-        return "kinetic_phone_glow"
-
-    # 4) Hardware, CPUs, GPUs, Chips, Space/NASA, Speed Benchmarks -> Midnight Blueprint CAD HUD!
-    if any(k in text_blob for k in (
-        "cpu", "gpu", "rtx", "ryzen", "intel", "amd", "nvidia", "ghz", "mhz", "benchmark",
-        "faster", "hardware", "nasa", "space", "rocket", "robot", "chip", "silicon", "ram", "ssd",
-    )):
-        return "neon_hud_hardware"
-
-    # 5) Software, AI Tools, Open Source, Dev -> Obsidian 3D MacBook Keynote (alternating with Vox Paper!)
-    if any(k in text_blob for k in (
-        "github", "open-source", "open source", "linux", "macos", "windows", "openai",
-        "claude", "gemini", "anthropic", "agent", "app", "browser", "developer", "ai ",
-    )):
-        return "apple_keynote_3d" if seed % 3 != 0 else "paper_docu_vox"
-
-    return CINEMA_STYLES[seed % len(CINEMA_STYLES)]
+    return DYNAMIC_STYLE_ID
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -219,7 +178,10 @@ def build_hyperframes_project(
 
     pub_dt = topic.get("published")
     date_label = pub_dt.strftime("%a %b %d  9:41 AM") if isinstance(pub_dt, datetime) else "Fri Dec 19  9:41 AM"
-    world = build_world_bundle(style, facts, handle=handle, date_label=date_label)
+    if style == DYNAMIC_STYLE_ID:
+        world = build_dynamic_world_bundle(topic, reel_script, facts, handle=handle, date_label=date_label)
+    else:
+        world = build_world_bundle(style, facts, handle=handle, date_label=date_label)
 
     phrases = group_kinetic_phrases(word_timings, total_duration, beat_windows=beat_windows)
     captions_html = render_captions_markup(phrases, world["caption_mode"])
@@ -231,6 +193,8 @@ def build_hyperframes_project(
     payload = {
         "duration": round(float(total_duration), 3),
         "style": style,
+        "deliveryStyle": str(reel_script.get("delivery_style") or ""),
+        "blueprint": str(world.get("signature") or style),
         "beats": beat_times,
         "captions": phrases,
         "pop": tokens["pop"],

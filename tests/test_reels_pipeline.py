@@ -15,11 +15,11 @@ from PIL import Image
 
 from poster import cli, config, pipeline
 from poster.content import instagram as ig_copy
-from poster.content import reel_script, storyboard
+from poster.content import reel_script, reel_styles, storyboard
 from poster.publish import instagram as ig_pub
 from poster.publish import media_host, meta
 from poster.render.reel import audio as reel_audio
-from poster.render.reel import captions_kinetic, device_mockups, hyperframes_builder, hyperframes_engine
+from poster.render.reel import captions_kinetic, composer, device_mockups, hyperframes_builder, hyperframes_engine
 from poster.render.reel import hud as reel_hud
 from poster.render.reel import renderer as reel_renderer
 from poster.utils import text as text_utils
@@ -453,20 +453,11 @@ class ReelsPipelineTests(unittest.TestCase):
         self.assertIn("ios-island", ip)
         self.assertIn("ip-chassis", ip)
 
-        # Domain-matched selection across all 5 genuinely distinct worlds
-        gaming_t = {**_make_sample_topic(), "source": "Polygon", "topic_tag": "XBOX", "text": "Halo movie and Warcraft show confirmed by Xbox"}
-        self.assertEqual(hyperframes_builder.pick_cinema_style(gaming_t, {}), "cinema_trailer_3d")
-
-        rumor_t = _make_sample_topic(is_rumor=True)
-        self.assertEqual(hyperframes_builder.pick_cinema_style(rumor_t, {}), "paper_docu_vox")
-
-        hw_t = {**_make_sample_topic(), "source": "XDA", "topic_tag": "Hardware", "text": "4 old CPUs that still hold up in 2026 benchmarks", "summary": "Ryzen and Intel chips."}
-        self.assertEqual(hyperframes_builder.pick_cinema_style(hw_t, {}), "neon_hud_hardware")
-
+        # Default mode is always 'dynamic' (zero preset video template per style).
         mobile_t = {**_make_sample_topic(), "source": "MacRumors", "topic_tag": "Mobile Phones", "text": "Apple iPhone 18 Pro adds on-device AI chip", "summary": "New smartphone silicon."}
-        self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {}), "kinetic_phone_glow")
+        self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {}), "dynamic")
 
-        # Explicit cinema_style override always wins
+        # Explicit legacy cinema_style override still works when requested.
         for st in hyperframes_builder.CINEMA_STYLES:
             self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {"cinema_style": st}), st)
 
@@ -627,7 +618,8 @@ class ReelsPipelineTests(unittest.TestCase):
                 )
 
             self.assertEqual(meta_out["engine"], "hyperframes")
-            self.assertIn(meta_out["cinema_style"], hyperframes_builder.CINEMA_STYLES)
+            self.assertEqual(meta_out["cinema_style"], "dynamic")
+            self.assertIn(meta_out["delivery_style"], reel_styles.DELIVERY_STYLES)
             self.assertEqual(len(calls), 3)
             self.assertIn("render", calls[0][0])
             self.assertEqual(calls[0][1]["HYPERFRAMES_FFMPEG_PATH"], "/usr/bin/ffmpeg")
@@ -726,6 +718,78 @@ class ReelsPipelineTests(unittest.TestCase):
         facts = hyperframes_builder._extract_story_facts(topic, [], [])
         self.assertIn("2028", facts["tags"])
         self.assertNotIn("2026", facts["tags"])
+
+    def test_10_delivery_styles_classification_and_zero_preset_unique_video_templates(self):
+        self.assertEqual(len(reel_styles.DELIVERY_STYLES), 10)
+        base = _make_sample_topic()
+        cases = [
+            ("sensitive_serious", {**base, "text": "Google settles $1B FTC children's privacy lawsuit", "summary": "FTC privacy settlement.", "is_rumor": False}),
+            ("rumor_detective", {**base, "text": "Apple foldable iPhone leak surfaces in CAD renders", "summary": "Unconfirmed tipster leak.", "is_rumor": True}),
+            ("funny_playful", {**base, "text": "AI smart toaster hilarious blunder backfires overnight", "summary": "Bizarre gadget flop.", "is_rumor": False}),
+            ("versus_debate", {**base, "text": "Claude takes on OpenAI in head-to-head coding showdown", "summary": "Direct rivalry heats up.", "is_rumor": False}),
+            ("future_moonshot", {**base, "source": "NASA", "topic_tag": "Space Programs", "text": "NASA Artemis lunar robot achieves autonomous milestone", "summary": "Moon exploration robotics.", "is_rumor": False}),
+            ("builder_hacker", {**base, "source": "GitHub", "topic_tag": "Developer Tools", "text": "GitHub ships open-source CLI agent SDK for developers", "summary": "Apache 2.0 dev framework.", "is_rumor": False}),
+            ("deep_lab_nerdy", {**base, "source": "Tom's Hardware", "topic_tag": "Computer Hardware", "text": "AMD Ryzen 2nm chip posts 45% GPU benchmark throughput jump", "summary": "Silicon efficiency gains.", "is_rumor": False}),
+            ("breaking_hot_buzz", {**base, "source": "The Verge", "topic_tag": "Tech Industry", "text": "Breaking: record-breaking $50 billion tech shift shocks industry", "summary": "Viral sudden announcement.", "matched_trends": ["AI", "Tech"], "is_rumor": False}),
+            ("hype_drop", {**base, "source": "PlayStation", "topic_tag": "Video Games", "text": "PlayStation unveils flagship console premiere trailer", "summary": "First look at next-gen games.", "matched_trends": [], "is_rumor": False}),
+            ("casual_friend", {**base, "source": "Notion", "topic_tag": "Productivity", "text": "Notion refreshes everyday calendar notes with cleaner folders", "summary": "Small quality of life update.", "matched_trends": [], "is_rumor": False}),
+        ]
+
+        signatures: set[str] = set()
+        hooks: set[str] = set()
+        for expected_style, sample in cases:
+            sample = {**sample, "source_url": f"https://example.com/news/{expected_style}"}
+            detected = reel_styles.classify_delivery_style(sample)
+            self.assertEqual(detected, expected_style)
+            script = reel_script.build_local_reel_script(sample)
+            self.assertEqual(script["delivery_style"], expected_style)
+            self.assertTrue(script.get("interactive_hook"))
+            hooks.add(script["beats"][0]["spoken"])
+            facts = hyperframes_builder._extract_story_facts(sample, script["beats"], ["beat_00.jpg"] * 6)
+            bp = composer.synthesize_video_blueprint(sample, script, facts)
+            signatures.add(bp["signature"])
+
+        # All 10 styles must produce unique, non-identical video templates and distinct hooks!
+        self.assertEqual(len(signatures), 10)
+        self.assertGreaterEqual(len(hooks), 9)
+
+        # ZERO PRESET GUARANTEE: two DIFFERENT stories with the EXACT SAME delivery style must get DIFFERENT blueprints!
+        story_a = {**base, "source_url": "https://theverge.com/2026/12/a", "text": "Breaking: massive viral AI assistant surge hits 500M users", "summary": "Record breaking growth.", "matched_trends": ["AI", "Viral"]}
+        story_b = {**base, "source_url": "https://techcrunch.com/2026/12/b", "text": "Breaking: surprise $20 billion cloud alliance shocks enterprise market", "summary": "Blockbuster partnership.", "matched_trends": ["Cloud", "Enterprise"]}
+        self.assertEqual(reel_styles.classify_delivery_style(story_a), "breaking_hot_buzz")
+        self.assertEqual(reel_styles.classify_delivery_style(story_b), "breaking_hot_buzz")
+        script_a = reel_script.build_local_reel_script(story_a)
+        script_b = reel_script.build_local_reel_script(story_b)
+        bp_a = composer.synthesize_video_blueprint(story_a, script_a, hyperframes_builder._extract_story_facts(story_a, script_a["beats"], ["beat_00.jpg"] * 6))
+        bp_b = composer.synthesize_video_blueprint(story_b, script_b, hyperframes_builder._extract_story_facts(story_b, script_b["beats"], ["beat_00.jpg"] * 6))
+        self.assertNotEqual(bp_a["signature"], bp_b["signature"])
+
+        # Dynamic HyperFrames HTML output is XSS-safe and includes mid-reel interactive pill + blueprint metadata.
+        pal = {"deep": (12, 14, 24), "accent": (56, 148, 255), "wash": (40, 120, 230)}
+        windows = [(0.0, 5.0), (5.0, 10.0), (10.0, 15.0), (15.0, 20.0), (20.0, 25.0), (25.0, 30.0)]
+        words = [{"word": "Breaking", "start": 0.2, "end": 0.6}, {"word": "news", "start": 0.7, "end": 1.0}]
+        xss_story = {**story_a, "text": "<script>alert(1)</script> Breaking: viral $10B launch"}
+        xss_script = reel_script.build_local_reel_script(xss_story)
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = hyperframes_builder.build_hyperframes_project(
+                Path(tmp) / "dyn",
+                topic=xss_story,
+                reel_script=xss_script,
+                palette=pal,
+                beat_windows=windows,
+                word_timings=words,
+                total_duration=30.0,
+                beat_image_files=["beat_00.jpg", None, None, None, None, None],
+                handle="@<xss>",
+                allow_remote_fonts=False,
+            )
+            html_txt = idx.read_text(encoding="utf-8")
+            self.assertIn('"style": "dynamic"', html_txt)
+            self.assertIn("mid-interact-pill", html_txt)
+            self.assertIn("data-blueprint=", html_txt)
+            self.assertNotIn("<script>alert(1)</script>", html_txt)
+            self.assertNotIn("@<xss>", html_txt)
+            self.assertNotIn("textContent:", html_txt)
 
 
 if __name__ == "__main__":

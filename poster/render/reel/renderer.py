@@ -586,7 +586,12 @@ def render_news_reel(
         ])
 
         filter_parts: list[str] = []
-        transitions = ("slideleft", "fade", "smoothright", "wipeup", "smoothleft", "fadeblack")
+        base_transitions = (
+            "slideleft", "fade", "smoothright", "wipeup", "smoothleft",
+            "fadeblack", "diagtl", "circleopen", "slideright", "wipedown",
+        )
+        t_offset = seed % len(base_transitions)
+        transitions = base_transitions[t_offset:] + base_transitions[:t_offset]
         for i, (t_start, t_end) in enumerate(beat_windows):
             is_last = (i == len(beat_windows) - 1)
             clip_dur = max(0.6, (t_end - t_start) + (0.0 if is_last else XFADE_SEC))
@@ -689,6 +694,7 @@ def render_news_reel(
         "duration": total_dur,
         "size_bytes": out_path.stat().st_size,
         "template": template,
+        "delivery_style": script.get("delivery_style", "casual_friend"),
         "engine": "ffmpeg",
         "voice_provider": audio_info["provider"],
         "audio_mood": script.get("audio_mood"),
