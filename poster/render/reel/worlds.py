@@ -26,8 +26,11 @@ from poster.render.reel.device_mockups import (
     build_iphone_pro_html,
     build_macbook_pro_html,
 )
+from poster.render.reel.motion_ui_world import build_motion_ui_world
 
 CINEMA_STYLES = (
+    "motion_ui_dark",
+    "motion_ui_editorial",
     "cinema_trailer_3d",
     "paper_docu_vox",
     "neon_hud_hardware",
@@ -1174,7 +1177,11 @@ def build_world_bundle(
     handle: str,
     date_label: str,
 ) -> dict[str, str]:
-    """Dispatch to one of the 5 genuinely distinct visual worlds."""
+    """Dispatch to Chrono Byte's unified Motion-UI worlds or legacy specialty worlds."""
+    if style == "motion_ui_dark":
+        return build_motion_ui_world(facts, handle=handle, editorial=False)
+    if style == "motion_ui_editorial":
+        return build_motion_ui_world(facts, handle=handle, editorial=True)
     if style == "cinema_trailer_3d":
         return _build_world_cinema_trailer(facts, handle)
     if style == "paper_docu_vox":

@@ -453,20 +453,27 @@ class ReelsPipelineTests(unittest.TestCase):
         self.assertIn("ios-island", ip)
         self.assertIn("ip-chassis", ip)
 
-        # Domain-matched selection across all 5 genuinely distinct worlds
-        gaming_t = {**_make_sample_topic(), "source": "Polygon", "topic_tag": "XBOX", "text": "Halo movie and Warcraft show confirmed by Xbox"}
-        self.assertEqual(hyperframes_builder.pick_cinema_style(gaming_t, {}), "cinema_trailer_3d")
+        # Unified Chrono Byte Motion-UI default routing: dark obsidian for tech/gaming/hw/mobile,
+        # warm editorial ONLY for policy/rumor/settlement dispatches.
+        gaming_t = {
+            **_make_sample_topic(),
+            "source": "Polygon",
+            "topic_tag": "XBOX",
+            "text": "Halo movie and Warcraft show confirmed by Xbox",
+            "summary": "New gaming adaptations enter production.",
+        }
+        self.assertEqual(hyperframes_builder.pick_cinema_style(gaming_t, {}), "motion_ui_dark")
 
         rumor_t = _make_sample_topic(is_rumor=True)
-        self.assertEqual(hyperframes_builder.pick_cinema_style(rumor_t, {}), "paper_docu_vox")
+        self.assertEqual(hyperframes_builder.pick_cinema_style(rumor_t, {}), "motion_ui_editorial")
 
         hw_t = {**_make_sample_topic(), "source": "XDA", "topic_tag": "Hardware", "text": "4 old CPUs that still hold up in 2026 benchmarks", "summary": "Ryzen and Intel chips."}
-        self.assertEqual(hyperframes_builder.pick_cinema_style(hw_t, {}), "neon_hud_hardware")
+        self.assertEqual(hyperframes_builder.pick_cinema_style(hw_t, {}), "motion_ui_dark")
 
         mobile_t = {**_make_sample_topic(), "source": "MacRumors", "topic_tag": "Mobile Phones", "text": "Apple iPhone 18 Pro adds on-device AI chip", "summary": "New smartphone silicon."}
-        self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {}), "kinetic_phone_glow")
+        self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {}), "motion_ui_dark")
 
-        # Explicit cinema_style override always wins
+        # Explicit cinema_style override always wins (including all legacy worlds)
         for st in hyperframes_builder.CINEMA_STYLES:
             self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {"cinema_style": st}), st)
 
@@ -548,7 +555,20 @@ class ReelsPipelineTests(unittest.TestCase):
                 self.assertNotIn("textContent:", html_txt)
                 self.assertNotIn("<script>alert(1)</script>", html_txt)
                 self.assertNotIn("@<xss>", html_txt)
-                if st in {"apple_keynote_3d", "kinetic_phone_glow"}:
+                if st in {"motion_ui_dark", "motion_ui_editorial"}:
+                    self.assertIn("mu-world", html_txt)
+                    self.assertIn("fig-handle sq tl", html_txt)
+                    self.assertIn("fig-handle sq br", html_txt)
+                    self.assertIn("mu-cube-svg", html_txt)
+                    self.assertIn("mu-b5-diff", html_txt)
+                    self.assertIn("mu-f-done", html_txt)
+                    if st == "motion_ui_editorial":
+                        self.assertIn("mu-editorial", html_txt)
+                        self.assertIn("figma_motion_editorial", html_txt)
+                    else:
+                        self.assertIn("mu-dark", html_txt)
+                        self.assertIn("figma_motion_dark", html_txt)
+                elif st in {"apple_keynote_3d", "kinetic_phone_glow"}:
                     self.assertIn("fig-handle", html_txt)
                 elif st == "paper_docu_vox":
                     self.assertIn("px-world", html_txt)
@@ -556,6 +576,86 @@ class ReelsPipelineTests(unittest.TestCase):
                     self.assertIn("nh-gauge-svg", html_txt)
                 elif st == "cinema_trailer_3d":
                     self.assertIn("ct-diag-top", html_txt)
+
+    def test_motion_ui_default_routing_and_domain_variants(self):
+        # Policy/settlement/rumor -> warm editorial Motion-UI; AI/dev/mobile/gaming -> dark obsidian Motion-UI.
+        policy_topic = _make_sample_topic(is_rumor=False)
+        self.assertEqual(hyperframes_builder.pick_cinema_style(policy_topic, {}), "motion_ui_editorial")
+
+        rumor_topic = {
+            "source": "The Verge",
+            "text": "Next-gen console chip specs leak early",
+            "summary": "Unconfirmed specs suggest major GPU uplift.",
+            "topic_tag": "Gaming",
+            "is_rumor": True,
+        }
+        self.assertEqual(hyperframes_builder.pick_cinema_style(rumor_topic, {}), "motion_ui_editorial")
+
+        ai_topic = {
+            "source": "NVIDIA Newsroom",
+            "text": "Open-source 550B coding model launches free for developers with 1M context window",
+            "summary": "Runs 5x faster than prior open weights with full recipes and 225 shards.",
+            "paragraphs": [
+                "The new open-source coding model features 550 billion total parameters with 55 billion active per token.",
+                "Developers get a 1 million token context window running 5x faster than previous 13 tok/s baselines.",
+            ],
+            "topic_tag": "AI",
+            "source_url": "https://build.nvidia.com/models/nemotron",
+            "published": datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc),
+            "is_rumor": False,
+        }
+        self.assertEqual(hyperframes_builder.pick_cinema_style(ai_topic, {}), "motion_ui_dark")
+
+        mobile_topic = {
+            "source": "9to5Mac",
+            "text": "iOS 20 adds instant one-tap satellite messaging toggle on iPhone",
+            "summary": "Apple updates iOS Control Center with a live toggle switch.",
+            "topic_tag": "iPhone",
+            "source_url": "https://9to5mac.com/2026/12/20/ios-20-toggle/",
+            "published": datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc),
+            "is_rumor": False,
+        }
+        self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_topic, {}), "motion_ui_dark")
+
+        pal = {"deep": (12, 14, 24), "accent": (56, 148, 255), "wash": (40, 120, 230)}
+        windows = [(0.0, 6.0), (6.0, 13.0), (13.0, 21.0), (21.0, 29.0), (29.0, 37.0), (37.0, 44.0)]
+        words = [
+            {"word": "Open", "start": 0.2, "end": 0.6},
+            {"word": "550B", "start": 0.65, "end": 1.1},
+            {"word": "model", "start": 1.15, "end": 1.5},
+            {"word": "free", "start": 1.55, "end": 1.9},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            ai_script = reel_script.build_local_reel_script(ai_topic)
+            ai_html = hyperframes_builder.build_hyperframes_project(
+                Path(tmp) / "ai",
+                topic=ai_topic,
+                reel_script=ai_script,
+                palette=pal,
+                beat_windows=windows,
+                word_timings=words,
+                total_duration=44.0,
+                beat_image_files=[None] * 6,
+                allow_remote_fonts=False,
+            ).read_text(encoding="utf-8")
+            self.assertIn("mu-term-win", ai_html)
+            self.assertIn("mu-dot-grid", ai_html)
+            self.assertIn("build.nvidia.com", ai_html)
+
+            mob_script = reel_script.build_local_reel_script(mobile_topic)
+            mob_html = hyperframes_builder.build_hyperframes_project(
+                Path(tmp) / "mob",
+                topic=mobile_topic,
+                reel_script=mob_script,
+                palette=pal,
+                beat_windows=windows,
+                word_timings=words,
+                total_duration=44.0,
+                beat_image_files=[None] * 6,
+                allow_remote_fonts=False,
+            ).read_text(encoding="utf-8")
+            self.assertIn("mu-os-win", mob_html)
+            self.assertIn("mu-switch", mob_html)
 
     def test_hyperframes_engine_mocked_render_and_auto_fallback(self):
         topic = _make_sample_topic()
