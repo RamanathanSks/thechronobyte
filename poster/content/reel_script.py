@@ -11,6 +11,12 @@ from typing import Any
 from poster.ai.images import build_relatable_image_prompt, sanitize_image_prompt
 from poster.ai.llm import call_gemini_json, call_groq_json
 from poster.config import parse_bool_env
+from poster.content.reel_styles import (
+    DELIVERY_STYLES,
+    INTERACTIVE_MODES,
+    classify_delivery_style,
+    get_delivery_style_profile,
+)
 from poster.content.storyboard import (
     auto_highlight_headline,
     collect_clean_facts,
@@ -233,9 +239,13 @@ def _extract_hook_subject(topic: dict) -> str:
     return str(topic.get("topic_tag") or topic.get("source") or "tech").strip()
 
 
-def _pick_audio_mood(topic: dict) -> str:
+def _pick_audio_mood(topic: dict, delivery_style: str | None = None, seed: int = 0) -> str:
     if topic.get("is_rumor"):
         return "dark_tension"
+    if delivery_style:
+        moods = get_delivery_style_profile(delivery_style).get("audio_moods") or ()
+        if moods:
+            return moods[seed % len(moods)]
     cat = story_category_key(topic)
     return {
         "gaming": "arcade_drive",
@@ -246,7 +256,11 @@ def _pick_audio_mood(topic: dict) -> str:
     }.get(cat, "clean_minimal")
 
 
-def _pick_voice_vibe(topic: dict, seed: int) -> str:
+def _pick_voice_vibe(topic: dict, seed: int, delivery_style: str | None = None) -> str:
+    if delivery_style:
+        vibes = get_delivery_style_profile(delivery_style).get("voice_vibes") or ()
+        if vibes:
+            return vibes[(seed // 3) % len(vibes)]
     cat = story_category_key(topic)
     if cat == "gaming":
         return "hype_gaming" if seed % 2 == 0 else "energetic_male"
@@ -420,11 +434,12 @@ def _build_local_visual_scenes(
 
 
 def build_local_reel_script(topic: dict) -> dict[str, Any]:
-    """Build a calm, engaging ~45-second (6-beat, ~96-114 word) conversational explainer locally."""
+    """Build a dynamic ~40-45s 6-beat interactive Reel tailored to the story's delivery style."""
     seed = story_seed(topic)
     source = str(topic.get("source") or "Tech").strip()
     is_rumor = bool(topic.get("is_rumor"))
-    cat = story_category_key(topic)
+    delivery_style = classify_delivery_style(topic)
+    profile = get_delivery_style_profile(delivery_style)
     facts = collect_clean_facts(topic, max_facts=14)
     raw_tag = clean_line(topic.get("topic_tag") or source).upper()[:22]
     kicker = f"RUMOR · {raw_tag}"[:24] if (is_rumor and "RUMOR" not in raw_tag) else raw_tag
@@ -459,21 +474,14 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
         else f"Real-world availability and rollout details from {source} are what to watch next."
     )
 
-    # Beat 1: Calm Story-Specific Hook (~16-20 words)
+    # Beat 1: Style-matched Story-Specific Hook (~15-20 words)
     subj = _extract_hook_subject(topic)
-    if is_rumor:
-        b1_spoken = _clean_spoken(
-            f"Wait a second — a big new {subj} leak just surfaced, so let's calmly unpack the full story together.",
-            max_words=22,
-        )
-    else:
-        b1_spoken = _clean_spoken(
-            f"Hold on — {subj} just announced a major update, and it is genuinely worth slowing down to look closely.",
-            max_words=22,
-        )
+    hook_tpls = profile["hook_templates"]
+    b1_spoken = _clean_spoken(hook_tpls[seed % len(hook_tpls)].format(subj=subj), max_words=22)
 
-    # Beat 2: What Actually Happened (~18-23 words)
-    setup_lead = "Here is what just leaked: " if is_rumor else "Here is what actually happened. "
+    # Beat 2: Style-matched Context / Setup (~18-23 words)
+    setup_leads = profile["setup_leads"]
+    setup_lead = setup_leads[(seed // 2) % len(setup_leads)]
     b2_spoken = _clean_spoken(
         f"{setup_lead}{_conversationalize_fact(headline_clean, max_words=18)}",
         max_words=24,
@@ -481,9 +489,11 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
     if b2_spoken[-1] not in ".!?":
         b2_spoken += "."
 
-    # Beat 3: Key Details / How It Works (~20-25 words)
+    # Beat 3: Style-matched Key Details / Breakdown (~20-25 words)
+    dive_leads = profile["dive_leads"]
+    dive_lead = dive_leads[(seed // 3) % len(dive_leads)]
     b3_spoken = _clean_spoken(
-        f"Digging into the details: {_conversationalize_fact(f_d1, max_words=20)}",
+        f"{dive_lead}{_conversationalize_fact(f_d1, max_words=20)}",
         max_words=26,
     )
     if b3_spoken[-1] not in ".!?":
@@ -494,10 +504,12 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
         _clip_phrase(f_d3, 64),
     ]
 
-    # Beat 4: By The Numbers (~18-24 words)
+    # Beat 4: Style-matched Numbers / Proof (~18-24 words)
     if stat_val and stat_sentence:
+        stat_leads = profile["stat_leads"]
+        stat_lead = stat_leads[(seed // 5) % len(stat_leads)].format(stat=stat_val)
         b4_spoken = _clean_spoken(
-            f"Look at the standout number behind this — {stat_val}. {_conversationalize_fact(stat_sentence, max_words=18)}",
+            f"{stat_lead}{_conversationalize_fact(stat_sentence, max_words=18)}",
             max_words=26,
         )
     else:
@@ -508,8 +520,9 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
     if b4_spoken[-1] not in ".!?":
         b4_spoken += "."
 
-    # Beat 5: Reality Check / The Catch (~18-24 words)
-    catch_lead = "Still, remember this is an unconfirmed rumor for now. " if is_rumor else "Now here is what to keep in mind going forward. "
+    # Beat 5: Style-matched Reality Check / Twist / Catch (~18-24 words)
+    catch_leads = profile["catch_leads"]
+    catch_lead = catch_leads[(seed // 7) % len(catch_leads)]
     b5_spoken = _clean_spoken(
         f"{catch_lead}{_conversationalize_fact(f_catch, max_words=18)}",
         max_words=26,
@@ -517,18 +530,25 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
     if b5_spoken[-1] not in ".!?":
         b5_spoken += "."
 
-    # Beat 6: Interactive Closer (~12-15 words)
-    use_pause = (seed % 3 == 0) and len(facts) >= 3
-    opt_a, opt_b, vote_prompt = _REEL_VOTE_PRESETS.get(cat, _REEL_VOTE_PRESETS["default"])
-    if use_pause:
-        b6_spoken = "Pause right here for the full summary card, and follow for tomorrow's breakdown."
+    # Beat 6: Style-matched Interactive Closer (6 distinct interactive formats!)
+    style_modes = profile["interactive_modes"]
+    closer_mode = style_modes[(seed // 11) % len(style_modes)]
+    if closer_mode == "pause_specs" and len(facts) < 3:
+        closer_mode = "vote"
+
+    opt_a, opt_b, vote_prompt = profile["vote_options"]
+    mid_prompts = profile["mid_prompts"]
+    interactive_hook = mid_prompts[(seed // 13) % len(mid_prompts)]
+
+    if closer_mode == "pause_specs":
+        b6_spoken = "Pause right here to read the full verified brief, and tell us what stands out most to you."
         specs = [
             {"k": "SOURCE", "v": f"{source} (Rumor)" if is_rumor else source},
             {"k": "WHAT CHANGED", "v": _clip_phrase(f_setup, 56)},
             {"k": "KEY NUMBER", "v": stat_val or _clip_phrase(f_d1, 50)},
             {"k": "THE CATCH", "v": _clip_phrase(f_catch, 56)},
         ]
-        b6_interactive = {
+        b6_interactive: dict[str, Any] = {
             "mode": "pause_specs",
             "spoken": b6_spoken,
             "pause_title": "⏸ PAUSE FOR FULL BRIEF",
@@ -538,9 +558,9 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
     else:
         sp_a = _strip_emoji_for_speech(opt_a) or "Option A"
         sp_b = _strip_emoji_for_speech(opt_b) or "Option B"
-        b6_spoken = f"What is your call — {sp_a.lower()} or {sp_b.lower()}? Drop your vote below."
+        b6_spoken = profile["closer_spoken"].format(a=sp_a.lower(), b=sp_b.lower())
         b6_interactive = {
-            "mode": "vote",
+            "mode": closer_mode,
             "spoken": b6_spoken,
             "prompt_line": vote_prompt,
             "option_a": opt_a,
@@ -565,10 +585,12 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
         b6_interactive=b6_interactive,
     )
 
+    kickers = profile["kickers"]
+    left_lbl, right_lbl = profile["contrast_labels"]
     beats = [
         {
             "kind": "hook",
-            "emotion": "excited",
+            "emotion": "excited" if delivery_style != "sensitive_serious" else "explaining",
             "kicker": kicker,
             "banner": banner,
             "spoken": b1_spoken,
@@ -578,8 +600,8 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
         {
             "kind": "setup",
             "emotion": "explaining",
-            "kicker": "THE LEAK" if is_rumor else "WHAT HAPPENED",
-            "chip_label": "UNCONFIRMED REPORT" if is_rumor else "THE BREAKDOWN",
+            "kicker": kickers["setup"],
+            "chip_label": profile["chip_label"],
             "chip_text": _clip_phrase(f_setup, 90),
             "spoken": b2_spoken,
             "visual_scene": visual_scenes[1],
@@ -588,8 +610,8 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
         {
             "kind": "deep_dive",
             "emotion": "pointing",
-            "kicker": "KEY DETAILS",
-            "title": "HOW IT BREAKS DOWN",
+            "kicker": kickers["deep_dive"],
+            "title": profile["dive_title"],
             "bullets": bullets,
             "spoken": b3_spoken,
             "visual_scene": visual_scenes[2],
@@ -597,8 +619,8 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
         },
         {
             "kind": "numbers",
-            "emotion": "amazed",
-            "kicker": "BY THE NUMBERS" if stat_val else "KEY MILESTONE",
+            "emotion": "amazed" if delivery_style != "sensitive_serious" else "explaining",
+            "kicker": kickers["numbers"] if stat_val else "KEY MILESTONE",
             "stat": stat_val or "MAJOR SHIFT",
             "stat_label": raw_tag[:22] if stat_val else "THE BIG TAKEAWAY",
             "sub_fact": _clip_phrase(stat_sentence or f_d2, 90),
@@ -609,10 +631,10 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
         {
             "kind": "catch",
             "emotion": "skeptical",
-            "kicker": "REALITY CHECK",
-            "left_label": "THE UPSIDE",
+            "kicker": kickers["catch"],
+            "left_label": left_lbl,
             "left_text": _clip_phrase(f_setup, 76),
-            "right_label": "THE CATCH" if not is_rumor else "RUMOR CAUTION",
+            "right_label": "RUMOR CAUTION" if is_rumor else right_lbl,
             "right_text": _clip_phrase(f_catch, 76),
             "spoken": b5_spoken,
             "visual_scene": visual_scenes[4],
@@ -628,9 +650,12 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
 
     return {
         "provider": "local",
+        "delivery_style": delivery_style,
+        "delivery_label": profile["label"],
+        "interactive_hook": interactive_hook,
         "template": template,
-        "audio_mood": _pick_audio_mood(topic),
-        "voice_vibe": _pick_voice_vibe(topic, seed),
+        "audio_mood": _pick_audio_mood(topic, delivery_style=delivery_style, seed=seed),
+        "voice_vibe": _pick_voice_vibe(topic, seed, delivery_style=delivery_style),
         "beats": beats,
         "ig_caption": None,
         "threads_posts": None,
@@ -639,52 +664,56 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
 
 def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str]:
     is_rumor = bool(topic.get("is_rumor"))
+    delivery_style = str(fallback.get("delivery_style") or classify_delivery_style(topic))
+    profile = get_delivery_style_profile(delivery_style)
     facts = collect_clean_facts(topic, max_facts=14)
     facts_block = "\n".join(f"- {f}" for f in facts) or f"- {topic.get('summary') or topic.get('text')}"
+    styles_pipe = "|".join(DELIVERY_STYLES)
+    modes_pipe = "|".join(INTERACTIVE_MODES)
 
     system_prompt = (
-        "You are an elite 45-second tech, gaming & science video storyteller for @thechronobyte "
-        "(style: MKBHD Shorts, Cleo Abram, Fireship — relaxed, crystal-clear, insightful, human, never rushed).\n"
-        "Turn this verified news article into a richly informative, calm, engaging **45-second vertical 9:16 Instagram Reel** script.\n\n"
+        "You are an elite, versatile short-form video creator & director for @thechronobyte.\n"
+        "Turn this verified news article into a dynamic, genuinely interactive **40-45 second vertical 9:16 Instagram Reel**.\n\n"
+        f"ACTIVE DELIVERY STYLE: {delivery_style} ({profile['label']})\n"
+        f"STYLE TONE: {profile['tone']}\n"
+        f"VOICE DIRECTION: {profile['ai_voice_rules']}\n\n"
         "CRITICAL STORYTELLING RULES:\n"
-        "1. DO NOT READ OR COPY-PASTE THE SOURCE ARTICLE VERBATIM! Rewrite the story in YOUR OWN calm, conversational "
-        "creator voice as if explaining why it matters to a friend. Use natural engaging bridges ('Hold on —', "
-        "'Here is what actually changed...', 'Digging into the details...', 'Here is why this matters to you...', 'Now here is the catch...').\n"
-        "2. NATURAL CONVERSATIONAL PACING: Total spoken script across ALL 6 beats combined MUST be **95 to 112 words** "
-        "(roughly 14-20 words per beat) so a clear, natural-paced narrator delivers a crisp ~38 to 45 second explainer.\n"
-        "3. PICK A FRESH VISUAL TEMPLATE: Choose the best matching visual 'template' from:\n"
-        "   - studio_glass (MKBHD frosted glass)\n"
-        "   - bold_flash (Pubity/Complex marker highlights)\n"
-        "   - cyber_hud (Fireship monospace telemetry & neon brackets)\n"
-        "   - editorial_mag (The Verge serif magazine)\n"
-        "   - swiss_brutalist (bold solid color-block poster, 0px corners)\n"
-        "   - cinema_spotlight (minimalist floating broadcast overlays)\n"
-        "4. 3-CHANNEL MOTION-UI STORYTELLING: Chrono Byte renders Linear/Vercel-grade custom motion-graphic UIs "
-        "(terminals, 3D dot-matrix cubes, capacity tanks, vertical stacked comparison races, and code/spec diffs) "
-        "underneath top-third Figma kinetic captions and a calm, steady narrator.\n"
-        "   - Voiceover tells the simple human story; on-screen cards & visual_scene pack crisp concrete receipts "
-        "(real numbers, model/version IDs, platforms, dates, rollout limits) so tech viewers pause to inspect.\n"
+        "1. NEVER USE A REPETITIVE FORMULA! Adapt your opening hook, section kickers, pacing, and transitions "
+        "to match the ACTIVE DELIVERY STYLE and the actual emotion of this specific story (urgent buzz, sensitive & "
+        "respectful, casual friend, playful wit, detective leak, rivalry debate, launch hype, engineering lab, "
+        "sci-fi future, or indie developer). Never copy-paste the article verbatim.\n"
+        "2. NATURAL NORMAL-SPEED PACING: Total spoken script across ALL 6 beats combined MUST be **95 to 112 words** "
+        "(roughly 14-20 words per beat) delivered at natural conversational speed.\n"
+        "3. MAKE IT INTERACTIVE THROUGHOUT (NOT JUST AT THE END):\n"
+        "   - Provide a punchy mid-reel 'interactive_hook' (3-6 uppercase words shown mid-video, e.g. 'GUESS THE NUMBER', "
+        "'PICK YOUR SIDE NOW', 'REAL OR FAKE?', 'RATE THIS 1-10', 'VERIFIED FACTS ONLY' for sensitive news).\n"
+        f"   - For Beat 6, choose the best interactive closer 'mode' from: {modes_pipe}.\n"
+        "4. STRUCTURED VISUAL SCENES & CONCRETE RECEIPTS: Voiceover tells the simple human story; on-screen cards & "
+        "visual_scene pack crisp concrete receipts (real numbers, model/version IDs, platforms, dates, rollout limits) "
+        "so viewers pause to inspect. Assign each beat an 'emotion' (excited|explaining|pointing|amazed|skeptical|asking):\n"
         "   - Beat 2 can include visual_scene={type:'ui_simulation', app_title, toggle_label, toggle_on, status_before, status_after, summary} OR {type:'timeline_shift', before_label, before_text, now_label, now_text}\n"
         "   - Beat 4 can include visual_scene={type:'animated_bar_chart', title, bars:[{label, display, pct (20-100), highlight}], footnote} whenever the article compares two real numbers!\n"
         "   - Visual card lines MUST be complete, scannable phrases (NO mid-sentence '...' chops!).\n"
-        "5. 100% FACTUAL GROUNDING: Every number, date, product name, and claim MUST come from the supplied article. "
-        "If IS_RUMOR is true, clearly flag 'RUMOR'/'LEAK' in Beat 1's kicker & spoken hook, and remind viewers it is unconfirmed in Beat 5.\n"
+        "5. 100% FACTUAL GROUNDING & SENSITIVITY GUARD: Every number, date, product name, and claim MUST come from the supplied article. "
+        "If IS_RUMOR is true, clearly flag 'RUMOR'/'LEAK' in Beat 1's kicker & spoken hook, and remind viewers it is unconfirmed in Beat 5. "
+        "If the story is sensitive (lawsuits, privacy, safety, layoffs, security), keep tone respectful with ZERO flippant emojis.\n"
         "6. ZERO DUPLICATE VISUALS: All 6 beats MUST include distinct, story-relatable 'image_prompt' values showing DIFFERENT scenes/angles "
         "ending with 'photorealistic editorial photo, zero text, no words, no watermark'.\n"
-        "7. INTERACTIVE BEAT 6: Choose mode='vote' (A/B comment battle) OR mode='pause_specs' (4-row pause summary card).\n"
-        "8. NO URLs, NO hashtags (#), NO @mentions, NO Markdown (**bold**), NO 'KEY TAKEAWAYS' or 'Tap link in bio for verified release'.\n\n"
-        "Return ONLY valid JSON matching this exact 6-beat schema:\n"
+        "7. NO URLs, NO hashtags (#), NO @mentions, NO Markdown (**bold**), NO 'KEY TAKEAWAYS' or 'Tap link in bio for verified release'.\n\n"
+        "Return ONLY valid JSON matching this exact schema:\n"
         "{\n"
+        f'  "delivery_style": "{styles_pipe}",\n'
+        '  "interactive_hook": "3-6 uppercase mid-reel viewer prompt",\n'
         '  "template": "studio_glass|bold_flash|cyber_hud|editorial_mag|swiss_brutalist|cinema_spotlight",\n'
         '  "audio_mood": "cyber_pulse|dark_tension|arcade_drive|clean_minimal|orbital_ambient",\n'
         '  "voice_vibe": "energetic_male|crisp_female|british_tech|hype_gaming",\n'
         '  "beats": [\n'
-        '    {"kind": "hook", "kicker": "1-3 uppercase words", "banner": "5-9 words with ==highlight==", "spoken": "13-17 calm conversational opener words", "image_prompt": "scene 1"},\n'
-        '    {"kind": "setup", "kicker": "WHAT HAPPENED", "chip_label": "2-3 words", "chip_text": "10-14 complete visual words", "spoken": "16-20 conversational words explaining what happened", "image_prompt": "scene 2"},\n'
-        '    {"kind": "deep_dive", "kicker": "KEY DETAILS", "title": "3-4 uppercase words", "bullets": ["complete point 1 (6-10 words)", "complete point 2 (6-10 words)", "complete point 3 (6-10 words)"], "spoken": "18-22 conversational words explaining context & details", "image_prompt": "scene 3"},\n'
-        '    {"kind": "numbers", "kicker": "BY THE NUMBERS", "stat": "short standout number e.g. $1B or 8 kHz", "stat_label": "2-4 uppercase words", "sub_fact": "8-13 complete words", "spoken": "16-20 conversational words explaining the numbers/impact", "image_prompt": "scene 4"},\n'
-        '    {"kind": "catch", "kicker": "REALITY CHECK", "left_label": "THE UPSIDE", "left_text": "8-12 complete words", "right_label": "THE CATCH", "right_text": "8-12 complete words", "spoken": "16-20 conversational words on real-world impact & catch", "image_prompt": "scene 5"},\n'
-        '    {"kind": "interactive", "mode": "vote|pause_specs", "spoken": "11-15 engaging closing question words", "prompt_line": "for vote: 3-5 uppercase words", "option_a": "for vote: 1-2 words + emoji", "option_b": "for vote: 1-2 words + emoji", "pause_title": "for pause_specs", "specs": [{"k": "2 words", "v": "5-9 complete words"}], "image_prompt": "scene 6"}\n'
+        '    {"kind": "hook", "kicker": "1-3 uppercase words", "banner": "5-9 words with ==highlight==", "spoken": "13-17 style-matched opener words", "image_prompt": "scene 1"},\n'
+        '    {"kind": "setup", "kicker": "2-3 uppercase words", "chip_label": "2-3 words", "chip_text": "10-14 complete visual words", "spoken": "16-20 conversational words explaining what happened", "image_prompt": "scene 2"},\n'
+        '    {"kind": "deep_dive", "kicker": "2-3 uppercase words", "title": "3-4 uppercase words", "bullets": ["complete point 1 (6-10 words)", "complete point 2 (6-10 words)", "complete point 3 (6-10 words)"], "spoken": "18-22 conversational words explaining context & details", "image_prompt": "scene 3"},\n'
+        '    {"kind": "numbers", "kicker": "2-3 uppercase words", "stat": "short standout number e.g. $1B or 8 kHz", "stat_label": "2-4 uppercase words", "sub_fact": "8-13 complete words", "spoken": "16-20 conversational words explaining the numbers/impact", "image_prompt": "scene 4"},\n'
+        '    {"kind": "catch", "kicker": "2-3 uppercase words", "left_label": "2 words", "left_text": "8-12 complete words", "right_label": "2 words", "right_text": "8-12 complete words", "spoken": "16-20 conversational words on real-world impact & catch", "image_prompt": "scene 5"},\n'
+        f'    {{"kind": "interactive", "mode": "{modes_pipe}", "spoken": "11-15 engaging closing question words", "prompt_line": "3-5 uppercase words", "option_a": "1-3 words", "option_b": "1-3 words", "pause_title": "for pause_specs", "specs": [{{"k": "2 words", "v": "5-9 complete words"}}], "image_prompt": "scene 6"}}\n'
         "  ],\n"
         '  "ig_caption": "Human Reels caption (Line 1 hook under 90 chars, 2 tight context paragraphs, engaging question, NO URLs/hashtags/@mentions)"\n'
         "}"
@@ -694,7 +723,8 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         f"SOURCE: {topic.get('source', 'Tech')}\n"
         f"TOPIC_TAG: {topic.get('topic_tag', 'Tech')}\n"
         f"IS_RUMOR: {'true' if is_rumor else 'false'}\n"
-        f"SUGGESTED_TEMPLATE: {fallback['template']} (use this or another fitting template for variety)\n"
+        f"DETECTED_DELIVERY_STYLE: {delivery_style}\n"
+        f"SUGGESTED_INTERACTIVE_HOOK: {fallback.get('interactive_hook', '')}\n"
         f"SUGGESTED_MOOD: {fallback['audio_mood']}\n"
         f"HEADLINE: {topic.get('text', '')}\n"
         f"FULL_VERIFIED_ARTICLE_CONTEXT:\n{facts_block}\n"
@@ -761,6 +791,23 @@ def _sanitize_visual_scene(raw_scene: Any, fallback_scene: dict[str, Any]) -> di
 
 def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, Any]) -> dict[str, Any]:
     is_rumor = bool(topic.get("is_rumor"))
+    fb_style = str(fallback.get("delivery_style") or classify_delivery_style(topic))
+    delivery_style = str(raw.get("delivery_style") or "").strip().lower()
+    if delivery_style not in DELIVERY_STYLES:
+        delivery_style = fb_style
+    if is_rumor:
+        delivery_style = "rumor_detective"
+    elif fb_style == "sensitive_serious" and delivery_style in {"funny_playful", "hype_drop"}:
+        delivery_style = "sensitive_serious"
+    profile = get_delivery_style_profile(delivery_style)
+
+    raw_hook = clean_line(raw.get("interactive_hook") or "").upper()[:36]
+    interactive_hook = (
+        raw_hook
+        if (raw_hook and len(raw_hook) >= 6 and not URL_RE.search(raw_hook))
+        else str(fallback.get("interactive_hook") or profile["mid_prompts"][0])
+    )
+
     template = str(raw.get("template") or "").strip().lower()
     if template not in REEL_TEMPLATES:
         template = fallback["template"]
@@ -774,7 +821,15 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
     raw_beats = raw.get("beats") if isinstance(raw.get("beats"), list) else []
     fb_beats = fallback["beats"]
     if len(raw_beats) < len(BEAT_KINDS):
-        return {**fallback, "template": template, "audio_mood": mood, "voice_vibe": vibe}
+        return {
+            **fallback,
+            "delivery_style": delivery_style,
+            "delivery_label": profile["label"],
+            "interactive_hook": interactive_hook,
+            "template": template,
+            "audio_mood": mood,
+            "voice_vibe": vibe,
+        }
 
     normalized: list[dict[str, Any]] = []
     for idx, kind in enumerate(BEAT_KINDS):
@@ -905,6 +960,8 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             })
         else:
             mode = str(item.get("mode") or fb.get("mode") or "vote").strip().lower()
+            if mode not in INTERACTIVE_MODES:
+                mode = str(fb.get("mode") or "vote")
             if mode == "pause_specs" and isinstance(item.get("specs"), list) and len(item["specs"]) >= 2:
                 clean_specs = [
                     {
@@ -932,20 +989,22 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                         "image_prompt": img_prompt,
                     })
                     continue
-            pl = clean_line(item.get("prompt_line") or fb.get("prompt_line") or "DROP YOUR VOTE").upper()[:32]
-            oa = clean_line(item.get("option_a") or fb.get("option_a") or "COP 🔥")[:20]
-            ob = clean_line(item.get("option_b") or fb.get("option_b") or "SKIP 💀")[:20]
+            if mode == "pause_specs":
+                mode = "vote"
+            pl = clean_line(item.get("prompt_line") or fb.get("prompt_line") or "DROP YOUR VOTE").upper()[:36]
+            oa = clean_line(item.get("option_a") or fb.get("option_a") or "BIG WIN")[:22]
+            ob = clean_line(item.get("option_b") or fb.get("option_b") or "PASS")[:22]
             normalized.append({
                 "kind": "interactive",
                 "emotion": emotion,
-                "mode": "vote",
+                "mode": mode,
                 "prompt_line": pl,
                 "option_a": oa,
                 "option_b": ob,
                 "spoken": spoken,
                 "visual_scene": {
                     "type": "interactive_closer",
-                    "mode": "vote",
+                    "mode": mode,
                     "prompt_line": pl,
                     "option_a": oa,
                     "option_b": ob,
@@ -971,6 +1030,9 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
 
     return {
         "provider": str(raw.get("_provider") or "ai"),
+        "delivery_style": delivery_style,
+        "delivery_label": profile["label"],
+        "interactive_hook": interactive_hook,
         "template": template,
         "audio_mood": mood,
         "voice_vibe": vibe,

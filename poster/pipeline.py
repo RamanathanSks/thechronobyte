@@ -159,9 +159,10 @@ def _render_reel(
 
 
 def _describe_reel(meta: dict) -> str:
+    style_bit = f", style={meta['delivery_style']}" if meta.get("delivery_style") else ""
     return (
         f"{meta['duration']:.1f}s, {meta['size_bytes'] / _MB:.2f} MB, "
-        f"template={meta.get('template', 'studio_glass')}, mood={meta['audio_mood']}"
+        f"template={meta.get('template', 'studio_glass')}{style_bit}, mood={meta['audio_mood']}"
     )
 
 

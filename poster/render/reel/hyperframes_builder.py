@@ -27,12 +27,15 @@ from poster.render.reel.captions_kinetic import (
     group_kinetic_phrases,
     render_captions_markup,
 )
+from poster.render.reel.composer import build_dynamic_world_bundle
 from poster.render.reel.hud import REEL_HEIGHT, REEL_WIDTH
 from poster.render.reel.worlds import CINEMA_STYLES, build_world_bundle
 from poster.utils.seeds import story_seed
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _DEFAULT_STUDIO_DIR = _REPO_ROOT / "hyperframes_studio"
+
+DYNAMIC_STYLE_ID = "dynamic"
 
 _POLICY_RUMOR_RE = re.compile(
     r"\b(?:ftc|lawsuit|settlement|antitrust|ban|banned|court|leak|leaks|leaked|"
@@ -55,23 +58,16 @@ def find_hyperframes_studio_dir() -> Path | None:
 
 
 def pick_cinema_style(topic: dict, reel_script: dict[str, Any]) -> str:
-    """Route Chrono Byte stories to the unified Motion-UI engine (dark default, editorial for policy/rumors)."""
+    """Return 'dynamic' (unique procedural template per story) unless an explicit world override is forced."""
     env_override = os.getenv("REEL_CINEMA_STYLE", "").strip().lower()
     if env_override in CINEMA_STYLES:
         return env_override
+    if env_override == DYNAMIC_STYLE_ID:
+        return DYNAMIC_STYLE_ID
     explicit = str(reel_script.get("cinema_style") or "").strip().lower()
     if explicit in CINEMA_STYLES:
         return explicit
-
-    text_blob = " ".join([
-        str(topic.get("topic_tag") or ""),
-        str(topic.get("text") or ""),
-        str(topic.get("summary") or ""),
-    ]).lower()
-
-    if topic.get("is_rumor") or _POLICY_RUMOR_RE.search(text_blob):
-        return "motion_ui_editorial"
-    return "motion_ui_dark"
+    return DYNAMIC_STYLE_ID
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -269,7 +265,10 @@ def build_hyperframes_project(
 
     pub_dt = topic.get("published")
     date_label = pub_dt.strftime("%a %b %d  9:41 AM") if isinstance(pub_dt, datetime) else "Fri Dec 19  9:41 AM"
-    world = build_world_bundle(style, facts, handle=handle, date_label=date_label)
+    if style == DYNAMIC_STYLE_ID:
+        world = build_dynamic_world_bundle(topic, reel_script, facts, handle=handle, date_label=date_label)
+    else:
+        world = build_world_bundle(style, facts, handle=handle, date_label=date_label)
     world_accent = world.get("accent") if isinstance(world.get("accent"), dict) else None
     eff_pop = str(world_accent["pop"]) if world_accent else tokens["pop"]
     eff_pop_rgb = str(world_accent["pop_rgb"]) if world_accent else tokens["pop_rgb"]
@@ -285,6 +284,8 @@ def build_hyperframes_project(
     payload = {
         "duration": round(float(total_duration), 3),
         "style": style,
+        "deliveryStyle": str(reel_script.get("delivery_style") or ""),
+        "blueprint": str(world.get("signature") or style),
         "beats": beat_times,
         "captions": phrases,
         "pop": eff_pop,
