@@ -291,11 +291,13 @@ def render_hyperframes_reel(
         raise RuntimeError(f"Cover frame extraction failed (rc={cov_res.returncode}): {cov_res.stderr[-300:]}")
 
     size_mb = output_mp4.stat().st_size / (1024.0 * 1024.0)
+    delivery_style = str(script.get("delivery_style") or "casual_friend")
     LOGGER.info(
         "[4/6 Reel] Rendered 1080x1920 30fps HyperFrames %s Reel %s "
-        "(%.2f MB, %.2fs, voice=%s, %.1fs total)",
+        "(style=%s, %.2f MB, %.2fs, voice=%s, %.1fs total)",
         cinema_style,
         output_mp4.name,
+        delivery_style,
         size_mb,
         total_dur,
         audio_info.get("provider"),
@@ -308,6 +310,7 @@ def render_hyperframes_reel(
         "size_bytes": output_mp4.stat().st_size,
         "template": template,
         "cinema_style": cinema_style,
+        "delivery_style": delivery_style,
         "engine": "hyperframes",
         "voice_provider": audio_info["provider"],
         "audio_mood": script.get("audio_mood"),

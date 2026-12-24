@@ -176,6 +176,8 @@ def render_captions_markup(phrases: list[dict[str, Any]], caption_mode: str) -> 
                     return f'<span class="cap-w cap-ink-mark" id="{w["id"]}">{esc}</span>'
                 if caption_mode == "hud_top":
                     return f'<span class="cap-w cap-hud-hi" id="{w["id"]}">{esc}</span>'
+                if caption_mode == "bold_pill_bot":
+                    return f'<span class="cap-w cap-pill-hi" id="{w["id"]}">{esc}</span>'
                 return f'<span class="cap-w cap-cinema-hi" id="{w["id"]}">{esc}</span>'
             cls = "cap-dim" if w["role"] == "dim" else "cap-bold"
             return f'<span class="cap-w {cls}" id="{w["id"]}">{esc}</span>'
@@ -210,7 +212,7 @@ KINETIC_CAPTIONS_CSS = """
   .cap-mode-figma_motion_dark, .cap-mode-figma_motion_editorial { top: 192px; height: 210px; }
   .cap-mode-figma_top, .cap-mode-hud_top { top: 210px; }
   .cap-mode-paper_ink { top: 195px; }
-  .cap-mode-cinema_bot { top: 1355px; left: 56px; right: 112px; height: 190px; }
+  .cap-mode-cinema_bot, .cap-mode-bold_pill_bot { top: 1355px; left: 56px; right: 112px; height: 190px; }
 
   .cap-phrase {
     position: absolute; inset: 0;
@@ -316,5 +318,22 @@ KINETIC_CAPTIONS_CSS = """
     border-bottom: 4px solid #38bdf8;
     padding-bottom: 2px;
     text-shadow: 0 0 28px rgba(56, 189, 248, 0.55);
+  }
+
+  /* Mode 5: Bold High-Contrast Floating Pill Bottom Captions */
+  .cap-mode-bold_pill_bot .cap-dim {
+    font-weight: 600; color: rgba(255, 255, 255, 0.78);
+    text-shadow: 0 4px 18px rgba(0,0,0,0.92);
+  }
+  .cap-mode-bold_pill_bot .cap-bold {
+    font-weight: 900; color: #ffffff;
+    text-shadow: 0 5px 22px rgba(0,0,0,0.95);
+  }
+  .cap-pill-hi {
+    font-weight: 900; color: var(--on-pop);
+    background: var(--pop);
+    padding: 4px 18px 6px 18px;
+    border-radius: 14px;
+    box-shadow: 0 10px 28px rgba(var(--pop-rgb), 0.45);
   }
 """
