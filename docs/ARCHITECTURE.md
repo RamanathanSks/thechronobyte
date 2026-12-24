@@ -52,9 +52,11 @@ poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
 | | `carousel/builder.py` | Carousel entry point (HTML/Chrome with Pillow fallback) |
 | | `carousel/html.py` + `styles.css` | Bespoke 7-theme HTML5/CSS3 carousel generator |
 | | `carousel/constants.py`, `primitives.py`, `slides.py` | Offline Pillow carousel renderer |
-| | `reel/renderer.py` | 1080×1920 30 FPS FFmpeg Reel assembly + karaoke captions |
-| | `reel/hud.py` + `hud.css` + `themes/*.css` | Transparent 6-theme HTML/CSS Reel HUD plates |
-| | `reel/audio.py` | Neural TTS (Edge/Gemini), 4-act synthesized BGM, beat SFX & mastering |
+| | `reel/renderer.py` | 1080×1920 30 FPS Reel entry point (HyperFrames primary + FFmpeg HUD fallback) |
+| | `reel/hyperframes_engine.py`, `hyperframes_builder.py` | Node.js HyperFrames CLI runner, 5-world routing & Meta-compliant FFmpeg muxing |
+| | `reel/worlds.py`, `device_mockups.py`, `captions_kinetic.py` | 5 GSAP motion-graphics worlds (`cinema_trailer_3d`, `paper_docu_vox`, `neon_hud_hardware`, `apple_keynote_3d`, `kinetic_phone_glow`), 3D MacBook/iPhone mockups & kinetic captions |
+| | `reel/hud.py` + `hud.css` + `themes/*.css` | Transparent 6-theme HTML/CSS Reel HUD plates (FFmpeg fallback path) |
+| | `reel/audio.py` | Normal-speed neural TTS (Edge/Gemini), 4-act synthesized BGM, beat SFX & mastering |
 | **Publishing (`poster/publish/`)** | `meta.py` | Shared Meta Graph credential validation, container polling, token refresh |
 | | `threads.py` | Threads API container publish + timeout recovery |
 | | `instagram.py` | Instagram single/carousel/Reel publish + ghost-publish (2207051) recovery |
@@ -68,8 +70,9 @@ poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
 
 - **Add or edit a news source:** `poster/news/catalog.py` (plus `SOURCES.md`)
 - **Tweak carousel visual styles / typography:** `poster/render/carousel/styles.css`
-- **Tweak a Reel theme's look:** `poster/render/reel/themes/<theme>.css` or `poster/render/reel/hud.css`
+- **Tweak HyperFrames 5-world Reel animations:** `poster/render/reel/worlds.py`, `poster/render/reel/hyperframes_builder.py`, `poster/render/reel/device_mockups.py`
+- **Tweak FFmpeg fallback Reel theme HUDs:** `poster/render/reel/themes/<theme>.css` or `poster/render/reel/hud.css`
 - **Adjust AI prompts or style lists:** `poster/content/storyboard.py` (carousels) or `poster/content/reel_script.py` (Reels)
-- **Adjust Reel voices, BGM moods, or FFmpeg mastering:** `poster/render/reel/audio.py` and `poster/render/reel/renderer.py`
+- **Adjust Reel voices, speech rate, BGM moods, or FFmpeg mastering:** `poster/render/reel/audio.py` and `poster/render/reel/renderer.py`
 - **Adjust Threads/Instagram copy templates & hashtags:** `poster/content/threads.py`, `poster/content/instagram.py`, `poster/content/discussion.py`
 - **Adjust Meta API rate-limit/retry/cooldown rules:** `poster/publish/guards.py`, `poster/publish/threads.py`, `poster/publish/instagram.py`

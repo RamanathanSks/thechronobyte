@@ -9,7 +9,7 @@ from pathlib import Path
 
 import requests
 
-from poster.ai.llm import GROQ_MODEL
+from poster.ai.llm import resolve_groq_model
 from poster.config import (
     MAX_IG_CAPTION_LENGTH,
     MAX_POST_LENGTH,
@@ -51,7 +51,7 @@ def log_pipeline_config(
         else (
             f"Gemini ({os.getenv('GEMINI_MODEL', 'gemini-2.5-flash')})"
             if gemini_enabled
-            else (f"Groq ({GROQ_MODEL})" if groq_enabled else "local viral storyboard (no AI key)")
+            else (f"Groq ({resolve_groq_model()})" if groq_enabled else "local viral storyboard (no AI key)")
         )
     )
     raw_fmt = os.getenv("IG_POST_FORMAT", "carousel").strip().lower() or "carousel"

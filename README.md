@@ -16,10 +16,11 @@ An MIT-licensed Python automation that monitors **46 curated tech, AI, hardware,
 │   ├── content/                 # Storyboard, 45s Reel script, Threads & Instagram copy/hashtags
 │   ├── render/
 │   │   ├── carousel/            # 1080×1350 carousel builder, HTML renderer + styles.css, Pillow fallback
-│   │   └── reel/                # 1080×1920 30fps FFmpeg renderer, audio mastering, HUD + themes/*.css
+│   │   └── reel/                # 1080×1920 30fps Reels: HyperFrames 5-world GSAP engine + FFmpeg HUD fallback, audio mastering
 │   ├── publish/                 # Meta Graph clients (Threads & IG), media hosting, quota/spacing guards
 │   └── utils/                   # Pure text helpers, deterministic seeds, perceptual image dedup
-├── tests/                       # 112+ offline unit & integration tests (zero live network calls)
+├── hyperframes_studio/          # Node.js 22 + GSAP + HyperFrames runtime for 3D motion-graphics Reels
+├── tests/                       # 120+ offline unit & integration tests (zero live network calls)
 ├── docs/
 │   ├── ARCHITECTURE.md          # Package map, data flow & where to edit common things
 │   └── CONFIGURATION.md         # Full environment variable reference

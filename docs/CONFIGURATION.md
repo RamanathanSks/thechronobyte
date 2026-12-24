@@ -58,8 +58,15 @@ Instagram's Graph API requires public HTTPS URLs for images and Reel videos. Res
 | `ALLOW_REMOTE_FONTS` | `true` | `false` disables Google Fonts network stylesheet links (used in offline tests). |
 | `CHROME_BIN` | *(empty)* | Explicit path to Chrome/Chromium binary (auto-detected if omitted). |
 | `FFMPEG_BIN` | *(empty)* | Explicit path to FFmpeg binary (falls back to `imageio-ffmpeg`). |
+| `REEL_ENGINE` | `auto` | `auto` (HyperFrames 5-world studio with FFmpeg fallback), `hyperframes`, or `ffmpeg`. |
+| `REEL_CINEMA_STYLE` | *(empty)* | Force a HyperFrames world (`cinema_trailer_3d`, `paper_docu_vox`, `neon_hud_hardware`, `apple_keynote_3d`, `kinetic_phone_glow`). |
+| `HYPERFRAMES_QUALITY` | `standard` | HyperFrames capture quality (`draft`, `standard`, or `high`). |
+| `HYPERFRAMES_WORKERS` | auto | Explicit worker count (`1`–`8`) for HyperFrames rendering (CI defaults to `--low-memory-mode`). |
+| `HYPERFRAMES_STUDIO_DIR` | `hyperframes_studio` | Override path to the Node.js HyperFrames studio directory. |
+| `HYPERFRAMES_FFPROBE_PATH` | *(empty)* | Explicit path to `ffprobe` binary (auto-detected or resolved via `ffprobe-static`). |
 | `ENABLE_REEL_TTS` | auto | `true` enables neural voiceover; `false` uses offline silent track with word timing estimation. |
 | `REEL_VOICE_PROVIDER` | `edge` | `edge` (Microsoft Edge neural voices) or `gemini` (Gemini TTS preview). |
+| `REEL_VOICE_RATE` | `+0%` | Edge TTS speaking rate adjustment (e.g. `+0%` normal speed, `+5%`, `-5%`). |
 
 ## Live Meta Quota & Spacing Guards
 

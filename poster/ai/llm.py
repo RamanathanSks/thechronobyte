@@ -118,13 +118,19 @@ def call_groq_json(api_key: str, system_prompt: str, user_prompt: str) -> tuple[
     raise last_error or ValueError("All Groq models failed.")
 
 
+def resolve_groq_model(default: str = DEFAULT_GROQ_MODELS[0]) -> str:
+    """Return the configured GROQ_MODEL env override or the given default."""
+    return os.getenv("GROQ_MODEL", "").strip() or default
+
+
 def call_groq(api_key: str, system_prompt: str, user_content: str, max_tokens: int = 360) -> str:
     """Call Groq chat completions and return validated raw message text."""
+    model = resolve_groq_model(GROQ_MODEL)
     response = requests.post(
         GROQ_API_URL,
         headers={"Authorization": f"Bearer {api_key}"},
         json={
-            "model": GROQ_MODEL,
+            "model": model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_content},
