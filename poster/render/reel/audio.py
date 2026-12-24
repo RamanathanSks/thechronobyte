@@ -467,21 +467,45 @@ def synthesize_sfx_wav(
     add_sub_drop(0.0, dur_s=0.22, amp=0.45, f0=130.0, f1=44.0)
     add_whoosh(0.05, span_s=0.14, amp=0.26)
 
-    # Scene cut transitions + tactile UI click accents across all beats.
+    # Scene cut transitions + tactile UI click accents + sub-beat Motion-UI micro-SFX.
     num_beat_idx = 3 if len(beat_windows) == 6 else (4 if len(beat_windows) >= 7 else 2)
+    if beat_windows:
+        b0_s, b0_e = beat_windows[0]
+        b0_dur = max(1.0, b0_e - b0_s)
+        # Beat 1B hero impact slam (~58% through Beat 1)
+        slam1_t = b0_s + b0_dur * 0.58
+        if slam1_t < duration - 0.5:
+            add_whoosh(slam1_t - 0.04, span_s=0.14, amp=0.18, pan=-0.15)
+            add_sub_drop(slam1_t, dur_s=0.24, amp=0.38, f0=118.0, f1=40.0)
+
     for b_idx in range(1, len(beat_windows)):
-        cut_t = beat_windows[b_idx][0]
+        cut_t, cut_e = beat_windows[b_idx]
+        b_dur = max(1.0, cut_e - cut_t)
         add_whoosh(cut_t, span_s=0.22, amp=0.28, pan=(-0.25 if b_idx % 2 else 0.25))
         add_ui_click(cut_t + 0.02, amp=0.20)
-        if b_idx == num_beat_idx:
-            # Big Numbers / Stat slam: deep sub-bass drop.
-            add_sub_drop(cut_t, dur_s=0.34, amp=0.52, f0=112.0, f1=34.0)
+        if b_idx == 1:
+            # Beat 2B staggered receipt card drop micro-clicks
+            cards_t = cut_t + b_dur * 0.44
+            for k in range(3):
+                ct = cards_t + k * min(0.65, (b_dur * 0.45) / 3.0)
+                if ct < duration - 0.3:
+                    add_ui_click(ct, amp=0.14)
+        elif b_idx == num_beat_idx:
+            # Beat 4B colossal hero stat slam: deep sub-bass drop at 62% of Beat 4
+            slam4_t = cut_t + b_dur * 0.62
+            add_sub_drop(cut_t, dur_s=0.24, amp=0.32, f0=102.0, f1=38.0)
+            if slam4_t < duration - 0.4:
+                add_whoosh(slam4_t - 0.04, span_s=0.16, amp=0.22, pan=0.15)
+                add_sub_drop(slam4_t, dur_s=0.34, amp=0.52, f0=112.0, f1=34.0)
         elif len(beat_windows) >= 6 and b_idx == len(beat_windows) - 2:
             # Reality Check / Catch beat: subtle single alert chime.
             add_chime(cut_t + 0.04, (523.25,), amp=0.16)
         elif b_idx == len(beat_windows) - 1:
-            # Final Interactive Vote / Pause card: crisp double UI confirmation chime.
+            # Final Interactive Follow + Vote card: crisp double chime + simulated follow tap click.
             add_chime(cut_t + 0.04, (659.25, 987.77), amp=0.24)
+            tap_t = cut_t + 1.06
+            if tap_t < duration - 0.25:
+                add_ui_click(tap_t, amp=0.22)
 
     # Final 0.55s: subtle loop riser into 0.0s.
     riser_start = max(0, int((duration - 0.55) * SAMPLE_RATE))
