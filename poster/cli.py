@@ -55,6 +55,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Render today's 45s Reel MP4, cover JPEG, and caption to PATH without publishing.",
     )
+    parser.add_argument(
+        "--source",
+        choices=("all", "feeds", "github-top-repos"),
+        default=None,
+        help="Override news source mode (all = feeds + GitHub Top 100, feeds = RSS/newsrooms only, github-top-repos = GitHub Top 100 & breakout repos).",
+    )
     return parser
 
 
@@ -80,6 +86,9 @@ def main(argv: list[str] | None = None) -> int:
         args = build_parser().parse_args(raw_args)
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 1
+
+    if args.source:
+        os.environ["NEWS_SOURCE_MODE"] = args.source.replace("-", "_")
 
     try:
         if args.refresh_token or args.refresh_ig_token:

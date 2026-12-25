@@ -53,6 +53,9 @@ python -m poster --save-card preview/card.jpg
 # Save a local 45s Reel MP4 + cover + caption (no posts sent)
 python -m poster --save-reel preview/reel.mp4
 
+# Preview a code-level breakdown of the next breakout or Top 100 starred GitHub repo
+python -m poster --source github-top-repos --save-reel preview/github_repo.mp4
+
 # Renew long-lived Meta tokens locally (refused in CI)
 THREADS_ACCESS_TOKEN="..." python -m poster --refresh-token
 IG_ACCESS_TOKEN="..." python -m poster --refresh-ig-token
