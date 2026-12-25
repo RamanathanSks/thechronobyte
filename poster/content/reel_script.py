@@ -719,6 +719,19 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         "}"
     )
 
+    gh_repo = topic.get("github_repo") if isinstance(topic.get("github_repo"), dict) else None
+    gh_block = ""
+    if gh_repo:
+        gh_block = (
+            "\nGITHUB_REPO_CODE_INSPECTION:\n"
+            f"- Repo: {gh_repo.get('full_name')} ({gh_repo.get('stars_display')} stars, {gh_repo.get('forks')} forks, "
+            f"~{gh_repo.get('stars_per_day')} stars/day, license={gh_repo.get('license')})\n"
+            f"- Language: {gh_repo.get('language')} | Architecture dirs: {', '.join(gh_repo.get('architecture_dirs') or []) or 'modular'}\n"
+            f"- Core entrypoint: {gh_repo.get('entrypoint') or 'root'} | Key symbols: {', '.join(gh_repo.get('code_symbols') or []) or 'N/A'}\n"
+            f"- Dependencies: {', '.join(gh_repo.get('dependencies') or []) or 'N/A'}\n"
+            "Explain clearly what this repo does at the code level, why it blew up on GitHub, and its standout architecture!\n"
+        )
+
     user_prompt = (
         f"SOURCE: {topic.get('source', 'Tech')}\n"
         f"TOPIC_TAG: {topic.get('topic_tag', 'Tech')}\n"
@@ -728,6 +741,7 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         f"SUGGESTED_MOOD: {fallback['audio_mood']}\n"
         f"HEADLINE: {topic.get('text', '')}\n"
         f"FULL_VERIFIED_ARTICLE_CONTEXT:\n{facts_block}\n"
+        f"{gh_block}"
     )
     return system_prompt, user_prompt
 

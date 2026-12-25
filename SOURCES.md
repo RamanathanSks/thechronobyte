@@ -53,6 +53,7 @@ source checks are described in [`README.md`](README.md#sources-and-accuracy).
 | --- | --- | --- | --- |
 | JPMorganChase | [Official sitemap](https://www.jpmorganchase.com/sitemap.xml) | XML sitemap | Only articles under `/about/technology/blog/`: AI, computing and technology |
 | Stripe | [Blog](https://stripe.com/blog/feed.rss) | RSS | Payments, financial technology and developer products |
+| GitHub Top 100 | [GitHub Search API](https://api.github.com/search/repositories) | GitHub REST API | Top 100 most-starred public repositories + newly rising breakout repos, inspected at the code level (tree, manifests, entrypoints, README, languages, star velocity) |
 
 ## Selection and availability
 

@@ -13,6 +13,8 @@ All runtime behavior is controlled via environment variables (see `.env.example`
 | `MAX_NEWS_AGE_HOURS` | `72` | Story freshness window (`1`–`168`). |
 | `STRICT_SOURCE_MODE` | `true` | `true` preserves publisher wording with zero LLM rewriting; `false` enables Gemini/Groq Creative Director. |
 | `ENABLE_GOOGLE_TRENDS` | `true` | Pull Google Trends RSS (`US`, `IN`) to boost trending tags and hashtags. |
+| `ENABLE_GITHUB_TOP_REPOS` | auto | Enable/disable scanning GitHub's Top 100 starred + breakout repositories with code-level inspection. |
+| `NEWS_SOURCE_MODE` | `all` | `all` (feeds + GitHub Top 100), `feeds` (RSS/newsrooms only), or `github_top_repos` (dedicated GitHub Top 100 & breakout repo breakdown; also `--source github-top-repos`). |
 
 ## Meta Credentials & Publishing
 

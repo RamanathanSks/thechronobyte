@@ -25,6 +25,7 @@ from poster.news.dedup import (
     is_better_verified_story,
     is_duplicate_story,
 )
+from poster.news.github_repos import GITHUB_SOURCE_NAME, fetch_github_top_repo_story
 from poster.news.http import approved_url, fetch_source
 from poster.news.parsing import (
     CONTENT_ENCODED_TAG,
@@ -50,6 +51,13 @@ LOGGER = logging.getLogger(__name__)
 SOURCE_FETCH_WORKERS = 10  # Bounded parallel reads keep the expanded 46-source scan fast.
 
 
+def _should_scan_github_top_repos(feeds_count: int) -> bool:
+    raw = os.getenv("ENABLE_GITHUB_TOP_REPOS", "").strip().lower()
+    if raw in {"true", "false"}:
+        return raw == "true"
+    return feeds_count > 5
+
+
 def _load_news_source(config: tuple, contact: str) -> dict:
     """Fetch/normalize one publisher; errors stay isolated from other sources."""
     source, url, host = config
@@ -67,13 +75,27 @@ def _load_news_source(config: tuple, contact: str) -> dict:
 
 
 def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
-    """Choose fresh, unposted news with verified context from official publishers."""
+    """Choose fresh, unposted news with verified context from official publishers & GitHub Top 100."""
     now = now or datetime.now(timezone.utc)
     hours = int(os.getenv("MAX_NEWS_AGE_HOURS", "72"))
     if not 1 <= hours <= 168:
         raise ValueError("MAX_NEWS_AGE_HOURS must be between 1 and 168.")
     cutoff = now - timedelta(hours=hours)
     contact = contact_label()
+    source_mode = os.getenv("NEWS_SOURCE_MODE", "all").strip().lower().replace("-", "_") or "all"
+    if source_mode not in {"all", "feeds", "github_top_repos"}:
+        raise ValueError("NEWS_SOURCE_MODE must be 'all', 'feeds', or 'github_top_repos'.")
+
+    if source_mode == "github_top_repos":
+        LOGGER.info("[1/6 Feeds] Dedicated GitHub Top 100 & breakout repo scan enabled.")
+        recent_texts = fetch_recent_thread_texts()
+        gh_story = fetch_github_top_repo_story(recent_texts, contact=contact, now=now)
+        if gh_story is None:
+            LOGGER.info("No unexplained GitHub Top 100 or breakout repo available; skipping today.")
+            return None
+        gh_story["discussion_prompt"] = pick_discussion_question(gh_story)
+        return gh_story
+
     stories = {}
     successful_feeds = 0
     article_cache = {}
@@ -178,7 +200,7 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
 
     if not successful_feeds:
         raise ValueError("All news feeds failed; no post generated.")
-    if not stories:
+    if not stories and not (source_mode == "all" and _should_scan_github_top_repos(len(feeds))):
         LOGGER.info("No relevant news in the last %s hours; skipping today.", hours)
         return None
 
@@ -211,7 +233,8 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
         )
 
     recent_texts = fetch_recent_thread_texts()
-    last_source = extract_last_posted_source(recent_texts, {cfg[0] for cfg in feeds})
+    known_sources = {cfg[0] for cfg in feeds} | {GITHUB_SOURCE_NAME}
+    last_source = extract_last_posted_source(recent_texts, known_sources)
     if last_source:
         LOGGER.info("[Dedup] Last Threads post publisher=%r (will prefer variety within 12h).", last_source)
     topic = None
@@ -240,6 +263,14 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
         candidate["discussion_prompt"] = pick_discussion_question(candidate)
         if is_better_verified_story(candidate, topic, last_source):
             topic = candidate  # Rank by confirmed publication + gentle publisher variety.
+
+    if source_mode == "all" and _should_scan_github_top_repos(len(feeds)):
+        gh_story = fetch_github_top_repo_story(recent_texts, contact=contact, now=now)
+        if gh_story is not None:
+            gh_story["discussion_prompt"] = pick_discussion_question(gh_story)
+            if topic is None or is_better_verified_story(gh_story, topic, last_source):
+                topic = gh_story
+
     if topic is None:
         LOGGER.info("No unposted story passed the original-source checks; skipping today.")
         return None
