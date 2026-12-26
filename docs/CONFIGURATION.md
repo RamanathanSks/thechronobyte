@@ -13,7 +13,9 @@ All runtime behavior is controlled via environment variables (see `.env.example`
 | `MAX_CAROUSEL_SLIDES` | `10` | Maximum Instagram carousel slides (`2`–`10`); slides scale dynamically to fit all key facts without cutting content. |
 | `MAX_NEWS_AGE_HOURS` | `72` | Story freshness window (`1`–`168`). |
 | `STRICT_SOURCE_MODE` | `true` | `true` preserves publisher wording with zero LLM rewriting; `false` enables Gemini/Groq Creative Director. |
-| `ENABLE_GOOGLE_TRENDS` | `true` | Pull Google Trends RSS (`US`, `IN`) to boost trending tags and hashtags. |
+| `ENABLE_GOOGLE_TRENDS` | `true` | Pull Google Trends RSS (`US`, `IN`) to boost trending stories, tags, and hashtags. |
+| `ENABLE_SOCIAL_TRENDS` | auto | Pull live Reddit (`r/technology`, `r/LocalLLaMA`, `r/gaming`, `r/movies`, `r/cscareerquestions`) + Hacker News velocity signals. |
+| `ENABLE_TREND_RANKING` | auto | Rank verified candidates by a 0–100 social-trend, cross-outlet consensus, velocity, freshness & category-rotation score. |
 | `ENABLE_GITHUB_TOP_REPOS` | auto | Enable/disable scanning GitHub's Top 100 starred + breakout repositories with code-level inspection. |
 | `ENABLE_HF_TOP_MODELS` | auto | Enable/disable scanning Hugging Face's Top 100 liked + trending models with `config.json` architecture inspection. |
 | `ENABLE_SPECIAL_SOURCES` | auto | Enable/disable the 6 structured public APIs (arXiv AI Papers, Steam Charts, Product Hunt, Hacker News, CISA Security KEV, Spaceflight News). |
