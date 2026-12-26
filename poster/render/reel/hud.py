@@ -69,7 +69,7 @@ def build_reel_hud_html_docs(
     flags = framed_flags if (framed_flags and len(framed_flags) >= len(beats)) else [False] * len(beats)
     docs: list[str] = []
 
-    for idx, beat in enumerate(beats[:8]):
+    for idx, beat in enumerate(beats[:10]):
         kind = str(beat.get("kind") or "")
         kicker = html.escape(str(beat.get("kicker") or topic.get("topic_tag") or "TECH").upper())
         pill_cls = "pill rumor" if (is_rumor and idx == 0) else "pill"

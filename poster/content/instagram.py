@@ -24,7 +24,7 @@ from poster.utils.text import clean_text, post_weight, shorten
 
 LOGGER = logging.getLogger(__name__)
 
-IG_BODY_TARGET_LENGTH = 1750  # Rich multi-paragraph mobile caption before CTA + hashtags.
+IG_BODY_TARGET_LENGTH = 1900  # Rich multi-paragraph mobile caption before CTA + hashtags.
 
 
 IG_HOOK_TEMPLATES = (
@@ -213,7 +213,7 @@ def _build_instagram_caption_template(topic: dict) -> str:
     if is_rumor:
         sections.append("⚠️ Note: This is an unconfirmed rumor/leak — wait for official confirmation.")
 
-    points = extract_crisp_points(topic, max_points=4)
+    points = extract_crisp_points(topic, max_points=7)
     bullets: list[str] = []
     for pt in points:
         trial_bullets = "\n".join(bullets + [f"• {pt}"])

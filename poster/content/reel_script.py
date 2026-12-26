@@ -433,20 +433,27 @@ def _build_local_visual_scenes(
     return [s1, s2, s3, s4, s5, s6]
 
 
+_EXTRA_DIVE_HEADERS = (
+    ("UNDER THE HOOD", "DEEPER BREAKDOWN", "On top of that, "),
+    ("MORE KEY DETAILS", "WHAT ELSE CHANGED", "Here is another huge detail: "),
+    ("THE BIGGER PICTURE", "WHY THIS MATTERS", "Zooming out even further, "),
+)
+
+
 def build_local_reel_script(topic: dict) -> dict[str, Any]:
-    """Build a dynamic ~40-45s 6-beat interactive Reel tailored to the story's delivery style."""
+    """Build a dynamic 6-to-9 beat interactive Reel tailored to story depth and delivery style."""
     seed = story_seed(topic)
     source = str(topic.get("source") or "Tech").strip()
     is_rumor = bool(topic.get("is_rumor"))
     delivery_style = classify_delivery_style(topic)
     profile = get_delivery_style_profile(delivery_style)
-    facts = collect_clean_facts(topic, max_facts=14)
+    facts = collect_clean_facts(topic, max_facts=24)
     raw_tag = clean_line(topic.get("topic_tag") or source).upper()[:22]
     kicker = f"RUMOR · {raw_tag}"[:24] if (is_rumor and "RUMOR" not in raw_tag) else raw_tag
     template = _pick_reel_template(topic, seed)
 
     headline_clean = clean_line(topic.get("text", ""))
-    banner = auto_highlight_headline(_clip_phrase(headline_clean, 70))
+    banner = auto_highlight_headline(_clip_phrase(headline_clean, 78))
 
     # Find best numeric stat fact across the full article.
     stat_val, stat_sentence, stat_idx = "", "", -1
@@ -468,69 +475,110 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
     f_d1 = non_stat[1] if len(non_stat) > 1 else f_setup
     f_d2 = non_stat[2] if len(non_stat) > 2 else f_d1
     f_d3 = non_stat[3] if len(non_stat) > 3 else (stat_sentence or f"Reported via {source}.")
-    f_catch = non_stat[4] if len(non_stat) > 4 else (
-        f"Remember, this is still an unconfirmed rumor via {source}, so wait for official word."
-        if is_rumor
-        else f"Real-world availability and rollout details from {source} are what to watch next."
-    )
+    # Reserve the last distinct fact for the catch/twist if we have >= 5 non-stat facts,
+    # and use everything in between for dynamic extra deep_dive beats!
+    if len(non_stat) >= 5:
+        f_catch = non_stat[-1]
+        overflow_facts = non_stat[4:-1]
+    else:
+        f_catch = (
+            f"Remember, this is still an unconfirmed rumor via {source}, so wait for official word."
+            if is_rumor
+            else f"Real-world availability and rollout details from {source} are what to watch next."
+        )
+        overflow_facts = []
 
-    # Beat 1: Style-matched Story-Specific Hook (~15-20 words)
+    # Beat 1: Style-matched Story-Specific Hook (~15-24 words)
     subj = _extract_hook_subject(topic)
     hook_tpls = profile["hook_templates"]
-    b1_spoken = _clean_spoken(hook_tpls[seed % len(hook_tpls)].format(subj=subj), max_words=22)
+    b1_spoken = _clean_spoken(hook_tpls[seed % len(hook_tpls)].format(subj=subj), max_words=24)
 
-    # Beat 2: Style-matched Context / Setup (~18-23 words)
+    # Beat 2: Style-matched Context / Setup (~20-28 words)
     setup_leads = profile["setup_leads"]
     setup_lead = setup_leads[(seed // 2) % len(setup_leads)]
     b2_spoken = _clean_spoken(
-        f"{setup_lead}{_conversationalize_fact(headline_clean, max_words=18)}",
-        max_words=24,
+        f"{setup_lead}{_conversationalize_fact(headline_clean, max_words=24)}",
+        max_words=30,
     )
     if b2_spoken[-1] not in ".!?":
         b2_spoken += "."
 
-    # Beat 3: Style-matched Key Details / Breakdown (~20-25 words)
+    # Beat 3: Style-matched Key Details / Breakdown (~22-30 words)
     dive_leads = profile["dive_leads"]
     dive_lead = dive_leads[(seed // 3) % len(dive_leads)]
-    b3_spoken = _clean_spoken(
-        f"{dive_lead}{_conversationalize_fact(f_d1, max_words=20)}",
-        max_words=26,
-    )
+    dive_body = _conversationalize_fact(f_d1, max_words=24)
+    if len(dive_body.split()) < 14 and f_d2 != f_d1:
+        dive_body = f"{dive_body} {_conversationalize_fact(f_d2, max_words=16)}"
+    b3_spoken = _clean_spoken(f"{dive_lead}{dive_body}", max_words=32)
     if b3_spoken[-1] not in ".!?":
         b3_spoken += "."
     bullets = [
-        _clip_phrase(f_d1, 64),
-        _clip_phrase(f_d2, 64),
-        _clip_phrase(f_d3, 64),
+        _clip_phrase(f_d1, 88),
+        _clip_phrase(f_d2, 88),
+        _clip_phrase(f_d3, 88),
     ]
 
-    # Beat 4: Style-matched Numbers / Proof (~18-24 words)
+    # Dynamic extra deep_dive beats (up to 3 extra beats -> 7, 8, or 9 total beats)
+    # whenever the article has more distinct facts so nothing important is dropped.
+    extra_dive_beats: list[dict[str, Any]] = []
+    chunk_idx = 0
+    cursor = 0
+    while cursor < len(overflow_facts) and len(extra_dive_beats) < 3:
+        chunk = overflow_facts[cursor : cursor + 3]
+        cursor += len(chunk)
+        ex_kicker, ex_title, ex_lead = _EXTRA_DIVE_HEADERS[chunk_idx % len(_EXTRA_DIVE_HEADERS)]
+        ex_bullets = [_clip_phrase(item, 88) for item in chunk]
+        if len(ex_bullets) < 2 and f_d3:
+            ex_bullets.append(_clip_phrase(f_d3, 88))
+        ex_spoken_body = _conversationalize_fact(chunk[0], max_words=22)
+        if len(chunk) > 1 and len(ex_spoken_body.split()) < 16:
+            ex_spoken_body = f"{ex_spoken_body} {_conversationalize_fact(chunk[1], max_words=16)}"
+        ex_spoken = _clean_spoken(f"{ex_lead}{ex_spoken_body}", max_words=32)
+        if ex_spoken[-1] not in ".!?":
+            ex_spoken += "."
+        extra_dive_beats.append({
+            "kind": "deep_dive",
+            "emotion": "explaining" if chunk_idx % 2 == 0 else "pointing",
+            "kicker": ex_kicker,
+            "title": ex_title,
+            "bullets": ex_bullets[:3],
+            "spoken": ex_spoken,
+            "visual_scene": {
+                "type": "animated_flowchart",
+                "title": ex_title,
+                "steps": [{"num": f"0{si}", "label": b} for si, b in enumerate(ex_bullets[:3], start=1)],
+            },
+            "image_prompt": build_relatable_image_prompt(topic, chunk[0], 6 + chunk_idx),
+        })
+        chunk_idx += 1
+
+    # Beat 4 (or N-2): Style-matched Numbers / Proof (~20-28 words)
     if stat_val and stat_sentence:
         stat_leads = profile["stat_leads"]
         stat_lead = stat_leads[(seed // 5) % len(stat_leads)].format(stat=stat_val)
         b4_spoken = _clean_spoken(
-            f"{stat_lead}{_conversationalize_fact(stat_sentence, max_words=18)}",
-            max_words=26,
+            f"{stat_lead}{_conversationalize_fact(stat_sentence, max_words=22)}",
+            max_words=30,
         )
     else:
         b4_spoken = _clean_spoken(
-            f"Here is why this actually matters: {_conversationalize_fact(f_d2, max_words=19)}",
-            max_words=24,
+            f"Here is why this actually matters: {_conversationalize_fact(f_d2, max_words=24)}",
+            max_words=28,
         )
     if b4_spoken[-1] not in ".!?":
         b4_spoken += "."
 
-    # Beat 5: Style-matched Reality Check / Twist / Catch (~18-24 words)
+    # Beat 5 (or N-1): Style-matched Reality Check / Twist / Catch (~20-28 words)
     catch_leads = profile["catch_leads"]
     catch_lead = catch_leads[(seed // 7) % len(catch_leads)]
     b5_spoken = _clean_spoken(
-        f"{catch_lead}{_conversationalize_fact(f_catch, max_words=18)}",
-        max_words=26,
+        f"{catch_lead}{_conversationalize_fact(f_catch, max_words=22)}",
+        max_words=30,
     )
     if b5_spoken[-1] not in ".!?":
         b5_spoken += "."
 
-    # Beat 6: Style-matched Interactive Closer (6 distinct interactive formats!)
+    # Final Beat: Style-matched Interactive Closer (6 distinct interactive formats!)
     style_modes = profile["interactive_modes"]
     closer_mode = style_modes[(seed // 11) % len(style_modes)]
     if closer_mode == "pause_specs" and len(facts) < 3:
@@ -544,9 +592,9 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
         b6_spoken = "Pause right here to read the full verified brief, and tell us what stands out most to you."
         specs = [
             {"k": "SOURCE", "v": f"{source} (Rumor)" if is_rumor else source},
-            {"k": "WHAT CHANGED", "v": _clip_phrase(f_setup, 56)},
-            {"k": "KEY NUMBER", "v": stat_val or _clip_phrase(f_d1, 50)},
-            {"k": "THE CATCH", "v": _clip_phrase(f_catch, 56)},
+            {"k": "WHAT CHANGED", "v": _clip_phrase(f_setup, 76)},
+            {"k": "KEY NUMBER", "v": stat_val or _clip_phrase(f_d1, 68)},
+            {"k": "THE CATCH", "v": _clip_phrase(f_catch, 76)},
         ]
         b6_interactive: dict[str, Any] = {
             "mode": "pause_specs",
@@ -602,7 +650,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "emotion": "explaining",
             "kicker": kickers["setup"],
             "chip_label": profile["chip_label"],
-            "chip_text": _clip_phrase(f_setup, 90),
+            "chip_text": _clip_phrase(f_setup, 120),
             "spoken": b2_spoken,
             "visual_scene": visual_scenes[1],
             "image_prompt": build_relatable_image_prompt(topic, f_setup, 1),
@@ -617,13 +665,14 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "visual_scene": visual_scenes[2],
             "image_prompt": build_relatable_image_prompt(topic, f_d1, 2),
         },
+        *extra_dive_beats,
         {
             "kind": "numbers",
             "emotion": "amazed" if delivery_style != "sensitive_serious" else "explaining",
             "kicker": kickers["numbers"] if stat_val else "KEY MILESTONE",
             "stat": stat_val or "MAJOR SHIFT",
             "stat_label": raw_tag[:22] if stat_val else "THE BIG TAKEAWAY",
-            "sub_fact": _clip_phrase(stat_sentence or f_d2, 90),
+            "sub_fact": _clip_phrase(stat_sentence or f_d2, 118),
             "spoken": b4_spoken,
             "visual_scene": visual_scenes[3],
             "image_prompt": build_relatable_image_prompt(topic, stat_sentence or f_d2, 3),
@@ -633,9 +682,9 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "emotion": "skeptical",
             "kicker": kickers["catch"],
             "left_label": left_lbl,
-            "left_text": _clip_phrase(f_setup, 76),
+            "left_text": _clip_phrase(f_setup, 102),
             "right_label": "RUMOR CAUTION" if is_rumor else right_lbl,
-            "right_text": _clip_phrase(f_catch, 76),
+            "right_text": _clip_phrase(f_catch, 102),
             "spoken": b5_spoken,
             "visual_scene": visual_scenes[4],
             "image_prompt": build_relatable_image_prompt(topic, f_catch, 4),
@@ -666,14 +715,15 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
     is_rumor = bool(topic.get("is_rumor"))
     delivery_style = str(fallback.get("delivery_style") or classify_delivery_style(topic))
     profile = get_delivery_style_profile(delivery_style)
-    facts = collect_clean_facts(topic, max_facts=14)
-    facts_block = "\n".join(f"- {f}" for f in facts) or f"- {topic.get('summary') or topic.get('text')}"
+    facts = collect_clean_facts(topic, max_facts=24)
+    facts_block = "\n".join(f"- {f}" for f in facts[:18]) or f"- {topic.get('summary') or topic.get('text')}"
     styles_pipe = "|".join(DELIVERY_STYLES)
     modes_pipe = "|".join(INTERACTIVE_MODES)
+    recommended_beats = len(fallback.get("beats") or []) or 6
 
     system_prompt = (
         "You are an elite, versatile short-form video creator & director for @thechronobyte.\n"
-        "Turn this verified news article into a dynamic, genuinely interactive **40-45 second vertical 9:16 Instagram Reel**.\n\n"
+        "Turn this verified news article into a crystal-clear, dynamic, genuinely interactive **45-75 second vertical 9:16 Instagram Reel**.\n\n"
         f"ACTIVE DELIVERY STYLE: {delivery_style} ({profile['label']})\n"
         f"STYLE TONE: {profile['tone']}\n"
         f"VOICE DIRECTION: {profile['ai_voice_rules']}\n\n"
@@ -682,22 +732,26 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         "to match the ACTIVE DELIVERY STYLE and the actual emotion of this specific story (urgent buzz, sensitive & "
         "respectful, casual friend, playful wit, detective leak, rivalry debate, launch hype, engineering lab, "
         "sci-fi future, or indie developer). Never copy-paste the article verbatim.\n"
-        "2. NATURAL NORMAL-SPEED PACING: Total spoken script across ALL 6 beats combined MUST be **95 to 112 words** "
-        "(roughly 14-20 words per beat) delivered at natural conversational speed.\n"
+        "2. FULL CLARITY — DYNAMIC BEAT COUNT (6 TO 9 BEATS, DO NOT COMPROMISE ON CONTENT):\n"
+        "   - ALWAYS explain WHAT happened, HOW it works, WHY it matters, real numbers/specs, and the catch clearly!\n"
+        "   - For quick/simple updates, return **6 beats** (hook, setup, deep_dive, numbers, catch, interactive; ~110-135 words total).\n"
+        "   - For rich/technical stories (GitHub codebases, Hugging Face models, arXiv papers, multi-feature launches, deep leaks), "
+        "DYNAMICALLY INSERT **1 to 3 extra 'deep_dive' beats** right after Beat 3 (total **7, 8, or 9 beats**, ~145-210 words total, "
+        "~18-26 words per beat at normal conversational speed) so EVERY important detail is clearly explained without rushing or dropping facts!\n"
         "3. MAKE IT INTERACTIVE THROUGHOUT (NOT JUST AT THE END):\n"
         "   - Provide a punchy mid-reel 'interactive_hook' (3-6 uppercase words shown mid-video, e.g. 'GUESS THE NUMBER', "
         "'PICK YOUR SIDE NOW', 'REAL OR FAKE?', 'RATE THIS 1-10', 'VERIFIED FACTS ONLY' for sensitive news).\n"
-        f"   - For Beat 6, choose the best interactive closer 'mode' from: {modes_pipe}.\n"
-        "4. STRUCTURED VISUAL SCENES & CONCRETE RECEIPTS: Voiceover tells the simple human story; on-screen cards & "
+        f"   - For the final beat, choose the best interactive closer 'mode' from: {modes_pipe}.\n"
+        "4. STRUCTURED VISUAL SCENES & CONCRETE RECEIPTS: Voiceover tells the clear human story; on-screen cards & "
         "visual_scene pack crisp concrete receipts (real numbers, model/version IDs, platforms, dates, rollout limits) "
         "so viewers pause to inspect. Assign each beat an 'emotion' (excited|explaining|pointing|amazed|skeptical|asking):\n"
         "   - Beat 2 can include visual_scene={type:'ui_simulation', app_title, toggle_label, toggle_on, status_before, status_after, summary} OR {type:'timeline_shift', before_label, before_text, now_label, now_text}\n"
-        "   - Beat 4 can include visual_scene={type:'animated_bar_chart', title, bars:[{label, display, pct (20-100), highlight}], footnote} whenever the article compares two real numbers!\n"
-        "   - Visual card lines MUST be complete, scannable phrases (NO mid-sentence '...' chops!).\n"
+        "   - The 'numbers' beat can include visual_scene={type:'animated_bar_chart', title, bars:[{label, display, pct (20-100), highlight}], footnote} whenever the article compares two real numbers!\n"
+        "   - Visual card lines MUST be complete, crystal-clear phrases (NO mid-sentence '...' chops!).\n"
         "5. 100% FACTUAL GROUNDING & SENSITIVITY GUARD: Every number, date, product name, and claim MUST come from the supplied article. "
-        "If IS_RUMOR is true, clearly flag 'RUMOR'/'LEAK' in Beat 1's kicker & spoken hook, and remind viewers it is unconfirmed in Beat 5. "
+        "If IS_RUMOR is true, clearly flag 'RUMOR'/'LEAK' in Beat 1's kicker & spoken hook, and remind viewers it is unconfirmed in the 'catch' beat. "
         "If the story is sensitive (lawsuits, privacy, safety, layoffs, security), keep tone respectful with ZERO flippant emojis.\n"
-        "6. ZERO DUPLICATE VISUALS: All 6 beats MUST include distinct, story-relatable 'image_prompt' values showing DIFFERENT scenes/angles "
+        "6. ZERO DUPLICATE VISUALS: Every beat MUST include a distinct, story-relatable 'image_prompt' showing DIFFERENT scenes/angles "
         "ending with 'photorealistic editorial photo, zero text, no words, no watermark'.\n"
         "7. NO URLs, NO hashtags (#), NO @mentions, NO Markdown (**bold**), NO 'KEY TAKEAWAYS' or 'Tap link in bio for verified release'.\n\n"
         "Return ONLY valid JSON matching this exact schema:\n"
@@ -708,14 +762,15 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         '  "audio_mood": "cyber_pulse|dark_tension|arcade_drive|clean_minimal|orbital_ambient",\n'
         '  "voice_vibe": "energetic_male|crisp_female|british_tech|hype_gaming",\n'
         '  "beats": [\n'
-        '    {"kind": "hook", "kicker": "1-3 uppercase words", "banner": "5-9 words with ==highlight==", "spoken": "13-17 style-matched opener words", "image_prompt": "scene 1"},\n'
-        '    {"kind": "setup", "kicker": "2-3 uppercase words", "chip_label": "2-3 words", "chip_text": "10-14 complete visual words", "spoken": "16-20 conversational words explaining what happened", "image_prompt": "scene 2"},\n'
-        '    {"kind": "deep_dive", "kicker": "2-3 uppercase words", "title": "3-4 uppercase words", "bullets": ["complete point 1 (6-10 words)", "complete point 2 (6-10 words)", "complete point 3 (6-10 words)"], "spoken": "18-22 conversational words explaining context & details", "image_prompt": "scene 3"},\n'
-        '    {"kind": "numbers", "kicker": "2-3 uppercase words", "stat": "short standout number e.g. $1B or 8 kHz", "stat_label": "2-4 uppercase words", "sub_fact": "8-13 complete words", "spoken": "16-20 conversational words explaining the numbers/impact", "image_prompt": "scene 4"},\n'
-        '    {"kind": "catch", "kicker": "2-3 uppercase words", "left_label": "2 words", "left_text": "8-12 complete words", "right_label": "2 words", "right_text": "8-12 complete words", "spoken": "16-20 conversational words on real-world impact & catch", "image_prompt": "scene 5"},\n'
-        f'    {{"kind": "interactive", "mode": "{modes_pipe}", "spoken": "11-15 engaging closing question words", "prompt_line": "3-5 uppercase words", "option_a": "1-3 words", "option_b": "1-3 words", "pause_title": "for pause_specs", "specs": [{{"k": "2 words", "v": "5-9 complete words"}}], "image_prompt": "scene 6"}}\n'
+        '    {"kind": "hook", "kicker": "1-3 uppercase words", "banner": "5-10 words with ==highlight==", "spoken": "14-20 style-matched opener words", "image_prompt": "scene 1"},\n'
+        '    {"kind": "setup", "kicker": "2-3 uppercase words", "chip_label": "2-3 words", "chip_text": "12-18 clear visual words", "spoken": "18-26 clear words explaining what happened", "image_prompt": "scene 2"},\n'
+        '    {"kind": "deep_dive", "kicker": "2-3 uppercase words", "title": "3-4 uppercase words", "bullets": ["clear point 1 (8-14 words)", "clear point 2 (8-14 words)", "clear point 3 (8-14 words)"], "spoken": "20-28 clear words explaining how it works & key details", "image_prompt": "scene 3"},\n'
+        '    // OPTIONAL: Add 1 to 3 MORE {"kind": "deep_dive", ...} beats here whenever the story has more important details, features, or architecture to explain!\n'
+        '    {"kind": "numbers", "kicker": "2-3 uppercase words", "stat": "short standout number e.g. $1B or 8 kHz", "stat_label": "2-4 uppercase words", "sub_fact": "10-16 clear words", "spoken": "18-26 clear words explaining the numbers/impact", "image_prompt": "scene N-2"},\n'
+        '    {"kind": "catch", "kicker": "2-3 uppercase words", "left_label": "2 words", "left_text": "10-15 clear words", "right_label": "2 words", "right_text": "10-15 clear words", "spoken": "18-26 clear words on real-world impact & catch", "image_prompt": "scene N-1"},\n'
+        f'    {{"kind": "interactive", "mode": "{modes_pipe}", "spoken": "12-18 engaging closing question words", "prompt_line": "3-5 uppercase words", "option_a": "1-3 words", "option_b": "1-3 words", "pause_title": "for pause_specs", "specs": [{{"k": "2 words", "v": "6-12 clear words"}}], "image_prompt": "scene N"}}\n'
         "  ],\n"
-        '  "ig_caption": "Human Reels caption (Line 1 hook under 90 chars, 2 tight context paragraphs, engaging question, NO URLs/hashtags/@mentions)"\n'
+        '  "ig_caption": "Clear, complete human Reels caption (Line 1 hook under 90 chars, 3 informative context paragraphs explaining the full story, engaging question, NO URLs/hashtags/@mentions)"\n'
         "}"
     )
 
@@ -752,6 +807,7 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         f"SOURCE: {topic.get('source', 'Tech')}\n"
         f"TOPIC_TAG: {topic.get('topic_tag', 'Tech')}\n"
         f"IS_RUMOR: {'true' if is_rumor else 'false'}\n"
+        f"FACT_COUNT: {len(facts)} (recommended beats: {recommended_beats}, allowed: 6 to 9 beats)\n"
         f"DETECTED_DELIVERY_STYLE: {delivery_style}\n"
         f"SUGGESTED_INTERACTIVE_HOOK: {fallback.get('interactive_hook', '')}\n"
         f"SUGGESTED_MOOD: {fallback['audio_mood']}\n"
@@ -774,7 +830,7 @@ def _sanitize_visual_scene(raw_scene: Any, fallback_scene: dict[str, Any]) -> di
     if stype == "ui_simulation":
         app_title = clean_line(raw_scene.get("app_title") or "Controls")[:24]
         toggle_label = _clip_phrase(raw_scene.get("toggle_label") or "", 46)
-        summary = _clip_phrase(raw_scene.get("summary") or "", 92)
+        summary = _clip_phrase(raw_scene.get("summary") or "", 115)
         if toggle_label and not URL_RE.search(toggle_label) and not URL_RE.search(summary):
             return {
                 "type": "ui_simulation",
@@ -786,8 +842,8 @@ def _sanitize_visual_scene(raw_scene: Any, fallback_scene: dict[str, Any]) -> di
                 "summary": summary or fallback_scene.get("summary", ""),
             }
     elif stype == "timeline_shift":
-        bt = _clip_phrase(raw_scene.get("before_text") or "", 76)
-        nt = _clip_phrase(raw_scene.get("now_text") or "", 78)
+        bt = _clip_phrase(raw_scene.get("before_text") or "", 92)
+        nt = _clip_phrase(raw_scene.get("now_text") or "", 96)
         if bt and nt and not URL_RE.search(bt) and not URL_RE.search(nt):
             return {
                 "type": "timeline_shift",
@@ -815,7 +871,7 @@ def _sanitize_visual_scene(raw_scene: Any, fallback_scene: dict[str, Any]) -> di
                 "type": "animated_bar_chart",
                 "title": clean_line(raw_scene.get("title") or "BY THE NUMBERS").upper()[:24],
                 "bars": clean_bars,
-                "footnote": _clip_phrase(raw_scene.get("footnote") or "", 84),
+                "footnote": _clip_phrase(raw_scene.get("footnote") or "", 104),
             }
     return dict(fallback_scene)
 
@@ -862,11 +918,44 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             "voice_vibe": vibe,
         }
 
+    # Support dynamic 6-to-9 beats: [hook, setup, 1..4 deep_dive, numbers, catch, interactive].
+    usable_raw = [b for b in raw_beats[:9] if isinstance(b, dict)]
+    if len(usable_raw) < 6:
+        return {
+            **fallback,
+            "delivery_style": delivery_style,
+            "delivery_label": profile["label"],
+            "interactive_hook": interactive_hook,
+            "template": template,
+            "audio_mood": mood,
+            "voice_vibe": vibe,
+        }
+
+    # Map fallback beats by kind so dynamic extra deep_dive beats cleanly fall back to the primary deep_dive template.
+    fb_by_kind: dict[str, dict[str, Any]] = {}
+    for fb_item in fb_beats:
+        k = str(fb_item.get("kind") or "")
+        if k and k not in fb_by_kind:
+            fb_by_kind[k] = fb_item
+    fb_dives = [b for b in fb_beats if b.get("kind") == "deep_dive"]
+
+    total_raw = len(usable_raw)
+    expected_kinds = (
+        ["hook", "setup"]
+        + ["deep_dive"] * (total_raw - 5)
+        + ["numbers", "catch", "interactive"]
+    )
+
     normalized: list[dict[str, Any]] = []
-    for idx, kind in enumerate(BEAT_KINDS):
-        item = raw_beats[idx] if isinstance(raw_beats[idx], dict) else {}
-        fb = fb_beats[idx]
-        spoken = _clean_spoken(item.get("spoken") or fb["spoken"], max_words=24)
+    dive_counter = 0
+    for idx, (item, kind) in enumerate(zip(usable_raw, expected_kinds, strict=True)):
+        if kind == "deep_dive":
+            fb = fb_dives[min(dive_counter, len(fb_dives) - 1)] if fb_dives else fb_beats[2]
+            dive_counter += 1
+        else:
+            fb = fb_by_kind.get(kind, fb_beats[min(idx, len(fb_beats) - 1)])
+
+        spoken = _clean_spoken(item.get("spoken") or fb["spoken"], max_words=32)
         if not spoken or URL_RE.search(spoken) or contains_banned_cliche(spoken):
             spoken = fb["spoken"]
         if spoken[-1] not in ".!?":
@@ -886,7 +975,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                 kicker = f"RUMOR · {kicker}"[:24]
             if is_rumor and not any(w in spoken.lower() for w in ("rumor", "rumour", "leak", "unconfirmed", "reportedly")):
                 spoken = f"Rumor alert: {spoken}"
-            banner = _clip_phrase(item.get("banner") or fb["banner"], 72)
+            banner = _clip_phrase(item.get("banner") or fb["banner"], 80)
             if "==" not in banner:
                 banner = auto_highlight_headline(banner)
             scene = {
@@ -904,7 +993,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                 "image_prompt": img_prompt,
             })
         elif kind == "setup":
-            chip_txt = _clip_phrase(item.get("chip_text") or fb["chip_text"], 96)
+            chip_txt = _clip_phrase(item.get("chip_text") or fb["chip_text"], 124)
             scene = _sanitize_visual_scene(item.get("visual_scene"), fb_scene)
             if scene.get("type") == "ui_simulation" and not item.get("visual_scene"):
                 scene["summary"] = chip_txt
@@ -923,7 +1012,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
         elif kind == "deep_dive":
             raw_bullets = item.get("bullets") if isinstance(item.get("bullets"), list) else []
             clean_bullets = [
-                _clip_phrase(b, 68)
+                _clip_phrase(b, 92)
                 for b in raw_bullets[:3]
                 if isinstance(b, str) and clean_line(b) and not URL_RE.search(b)
             ]
@@ -948,7 +1037,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
         elif kind == "numbers":
             stat_s = clean_line(item.get("stat") or fb["stat"])[:16]
             stat_l = clean_line(item.get("stat_label") or fb["stat_label"]).upper()[:26]
-            sub_f = _clip_phrase(item.get("sub_fact") or fb["sub_fact"], 94)
+            sub_f = _clip_phrase(item.get("sub_fact") or fb["sub_fact"], 120)
             scene = _sanitize_visual_scene(item.get("visual_scene"), fb_scene)
             if scene.get("type") == "stat_odometer":
                 scene = {"type": "stat_odometer", "stat": stat_s, "label": stat_l, "sub_fact": sub_f}
@@ -967,9 +1056,9 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             if is_rumor and not any(w in spoken.lower() for w in ("rumor", "rumour", "leak", "unconfirmed", "official")):
                 spoken = f"Remember, this is still an unconfirmed rumor. {spoken}"
             ll = clean_line(item.get("left_label") or fb["left_label"]).upper()[:20]
-            lt = _clip_phrase(item.get("left_text") or fb["left_text"], 80)
+            lt = _clip_phrase(item.get("left_text") or fb["left_text"], 104)
             rl = clean_line(item.get("right_label") or fb["right_label"]).upper()[:20]
-            rt = _clip_phrase(item.get("right_text") or fb["right_text"], 80)
+            rt = _clip_phrase(item.get("right_text") or fb["right_text"], 104)
             scene = {
                 "type": "versus_duel",
                 "left_label": ll,
@@ -997,7 +1086,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                 clean_specs = [
                     {
                         "k": clean_line(s.get("k") or "").upper()[:18],
-                        "v": _clip_phrase(s.get("v") or "", 60),
+                        "v": _clip_phrase(s.get("v") or "", 78),
                     }
                     for s in item["specs"][:4]
                     if isinstance(s, dict) and s.get("k") and s.get("v")
@@ -1049,7 +1138,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
         paras = [clean_line(p) for p in re.split(r"\n\s*\n", raw_cap.strip()) if clean_line(p)]
         joined = "\n\n".join(paras)
         if (
-            35 <= len(joined) <= 1400
+            35 <= len(joined) <= 1850
             and not URL_RE.search(joined)
             and "@" not in joined
             and "#" not in joined

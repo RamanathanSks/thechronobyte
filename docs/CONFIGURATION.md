@@ -9,7 +9,8 @@ All runtime behavior is controlled via environment variables (see `.env.example`
 | `DRY_RUN` | `true` | `true` previews locally without calling Threads/Instagram publish APIs; `false` publishes live. |
 | `ENABLE_THREADS` | `true` | Enable/disable Threads post generation and publishing. |
 | `ENABLE_INSTAGRAM` | `false` | Enable/disable Instagram carousel/Reel rendering and publishing. |
-| `IG_POST_FORMAT` | `carousel` | `carousel`, `reel`, or `alternate` (UTC `< 12:00` = carousel, UTC `>= 12:00` = 45s Reel). |
+| `IG_POST_FORMAT` | `carousel` | `carousel`, `reel`, or `alternate` (UTC `< 12:00` = carousel, UTC `>= 12:00` = dynamic 45–75s Reel). |
+| `MAX_CAROUSEL_SLIDES` | `10` | Maximum Instagram carousel slides (`2`–`10`); slides scale dynamically to fit all key facts without cutting content. |
 | `MAX_NEWS_AGE_HOURS` | `72` | Story freshness window (`1`–`168`). |
 | `STRICT_SOURCE_MODE` | `true` | `true` preserves publisher wording with zero LLM rewriting; `false` enables Gemini/Groq Creative Director. |
 | `ENABLE_GOOGLE_TRENDS` | `true` | Pull Google Trends RSS (`US`, `IN`) to boost trending tags and hashtags. |

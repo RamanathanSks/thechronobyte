@@ -628,7 +628,7 @@ def build_carousel_html_docs(
     source_images: list[dict],
     *,
     handle: str = "@thechronobyte",
-    max_slides: int = 5,
+    max_slides: int = 10,
     allow_remote_fonts: bool | None = None,
     allow_ai_images: bool | None = None,
 ) -> list[str]:

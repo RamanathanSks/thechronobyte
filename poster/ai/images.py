@@ -226,7 +226,7 @@ def populate_unique_slide_images(
     storyboard: dict[str, Any],
     source_images: list[dict],
     *,
-    max_slides: int = 5,
+    max_slides: int = 10,
     allow_ai_images: bool = False,
 ) -> list[dict[str, Any] | None]:
     """Assign a strictly unique image to EVERY slide (verified source photos first, relatable AI photos for the rest).

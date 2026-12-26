@@ -82,13 +82,13 @@ def _prepare_context_blocks(topic: dict) -> list[str]:
     return blocks
 
 
-def extract_crisp_points(topic: dict, max_points: int = 5) -> list[str]:
-    """Turn long article paragraphs into sharp, scannable, non-fluff fact points."""
+def extract_crisp_points(topic: dict, max_points: int = 7) -> list[str]:
+    """Turn long article paragraphs into sharp, scannable, non-fluff fact points without cutting off context."""
     blocks = _prepare_context_blocks(topic)
     if not blocks:
         return []
-    # When blocks are already concise (<= 3 blocks, all <= 230 chars), keep them crisp in order.
-    if len(blocks) <= 3 and all(len(b) <= 230 for b in blocks):
+    # When blocks are already concise (<= 4 blocks, all <= 260 chars), keep them crisp in order.
+    if len(blocks) <= 4 and all(len(b) <= 260 for b in blocks):
         return blocks[:max_points]
 
     title_words = {w for w in re.findall(r"[a-z0-9]{3,}", topic.get("text", "").lower()) if w not in ENTITY_STOPWORDS}
@@ -105,10 +105,10 @@ def extract_crisp_points(topic: dict, max_points: int = 5) -> list[str]:
                 continue
             seen.add(low[:55])
             score = 1.0
-            if 50 <= len(sent) <= 170:
+            if 50 <= len(sent) <= 210:
                 score += 1.2
-            elif len(sent) > 220:
-                score -= 0.7
+            elif len(sent) > 260:
+                score -= 0.6
             if _HIGH_SIGNAL_FACT_PATTERN.search(sent):
                 score += 1.2
             if title_words:
@@ -119,7 +119,7 @@ def extract_crisp_points(topic: dict, max_points: int = 5) -> list[str]:
             # Boost early story paragraphs so the lede stays grounded in the actual article.
             if idx < 3:
                 score += 1.0
-            scored.append((score, idx, shorten(sent, 185)))
+            scored.append((score, idx, shorten(sent, 240)))
             idx += 1
 
     top = sorted(scored, key=lambda item: (-item[0], item[1]))[:max_points]

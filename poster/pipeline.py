@@ -22,11 +22,11 @@ from pathlib import Path
 import requests
 
 from poster.config import (
-    MAX_CAROUSEL_SLIDES,
     contact_label,
     parse_bool_env,
     parse_nonneg_int_env,
     resolve_ig_post_format,
+    resolve_max_carousel_slides,
     should_allow_ai_images,
     should_allow_network_tts,
     should_check_meta_limits,
@@ -137,7 +137,7 @@ def _render_carousel(topic: dict, out_dir: Path | str, stem: str, source_images:
         topic,
         out_dir,
         stem=stem,
-        max_slides=MAX_CAROUSEL_SLIDES,
+        max_slides=resolve_max_carousel_slides(),
         discussion_prompt=topic.get("discussion_prompt") or pick_discussion_question(topic),
         source_images=source_images,
         allow_ai_images=should_allow_ai_images(),
