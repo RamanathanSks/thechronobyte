@@ -56,6 +56,9 @@ python -m poster --save-reel preview/reel.mp4
 # Preview a code-level breakdown of the next breakout or Top 100 starred GitHub repo
 python -m poster --source github-top-repos --save-reel preview/github_repo.mp4
 
+# Preview an architecture-level breakdown of the next trending or Top 100 Hugging Face model
+python -m poster --source huggingface-top-models --save-reel preview/hf_model.mp4
+
 # Renew long-lived Meta tokens locally (refused in CI)
 THREADS_ACCESS_TOKEN="..." python -m poster --refresh-token
 IG_ACCESS_TOKEN="..." python -m poster --refresh-ig-token

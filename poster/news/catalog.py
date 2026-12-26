@@ -76,7 +76,7 @@ SOURCE_CATEGORIES = {
     "Tom's Hardware": "Computer Hardware", "XDA Developers": "Mobile Phones",
     "Engadget": "Tech Industry", "Gizmodo": "Tech Industry",
     "TechSpot": "Computer Hardware", "NotebookCheck": "Upcoming Tech",
-    "GitHub Top 100": "Developer Tools",
+    "GitHub Top 100": "Developer Tools", "Hugging Face Top 100": "Artificial Intelligence",
 }
 
 
@@ -102,6 +102,7 @@ PUBLISHER_HOSTS = {
     "deepmind.google": ("deepmind.google", "blog.google"),
     "www.macrumors.com": ("www.macrumors.com", "feeds.macrumors.com"),
     "github.com": ("github.com", "api.github.com", "raw.githubusercontent.com"),
+    "huggingface.co": ("huggingface.co", "cdn-thumbnails.huggingface.co"),
 }
 
 
@@ -119,5 +120,5 @@ SOURCE_EMOJIS = {
     "9to5Mac": "🍎", "9to5Google": "📱", "Android Authority": "📱", "Android Police": "📱",
     "MacRumors": "👀", "The Verge": "⚡", "TechCrunch": "🚀", "Tom's Hardware": "⚙️",
     "XDA Developers": "📱", "Engadget": "🔌", "Gizmodo": "🛰️", "TechSpot": "🖥️",
-    "NotebookCheck": "🔮", "GitHub Top 100": "⭐",
+    "NotebookCheck": "🔮", "GitHub Top 100": "⭐", "Hugging Face Top 100": "🤗",
 }
