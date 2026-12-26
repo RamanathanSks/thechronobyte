@@ -35,6 +35,7 @@ poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
 | | `theme.py` | Live publisher color & font scraping from article HTML + CSS |
 | | `topics.py` | Topic eligibility patterns, Threads topic tags & category keys |
 | | `trends.py` | Google Trends RSS + cross-feed entity buzz scoring |
+| | `ranking.py` | 0–100 social-trend & people-interest ranker (Google Trends + Reddit + HN + consensus + velocity + freshness + category rotation) |
 | | `dedup.py` | Cross-outlet duplicate detection & publisher variety scoring |
 | | `github_repos.py` | GitHub Top 100 & breakout repos scanner + code-level tree/manifest/entrypoint/README analyzer |
 | | `huggingface_models.py` | Hugging Face Top 100 & trending models scanner + `config.json`/safetensors/README architecture analyzer |

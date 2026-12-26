@@ -37,6 +37,14 @@ from poster.news.parsing import (
     load_newsroom,
     parse_date,
 )
+from poster.news.ranking import (
+    build_cross_feed_consensus,
+    extract_recent_history,
+    fetch_social_trend_signals,
+    score_story_candidate,
+    should_enable_trend_ranking,
+    should_fetch_social_signals,
+)
 from poster.news.special_sources import (
     SPECIAL_SOURCE_MODES,
     SPECIAL_SOURCE_NAMES,
@@ -150,14 +158,31 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
         cutoff.strftime("%Y-%m-%d %H:%M UTC"),
     )
 
+    use_trend_ranking = should_enable_trend_ranking(len(feeds))
+    include_google = len(feeds) > 5 and os.getenv("ENABLE_GOOGLE_TRENDS", "true").strip().lower() == "true"
+    include_social = should_fetch_social_signals(len(feeds))
+
     with ThreadPoolExecutor(max_workers=SOURCE_FETCH_WORKERS) as pool:
-        trends_future = (
-            pool.submit(fetch_google_trends, ("US", "IN"), contact)
-            if len(feeds) > 5 and os.getenv("ENABLE_GOOGLE_TRENDS", "true").strip().lower() == "true"
-            else None
-        )
+        if include_google or include_social:
+            signals_future = pool.submit(
+                fetch_social_trend_signals,
+                contact=contact,
+                include_google=include_google,
+                include_social=include_social,
+            )
+        else:
+            signals_future = None
         results = list(pool.map(lambda config: _load_news_source(config, contact), feeds))
-        google_trends = trends_future.result() if trends_future is not None else []
+        if signals_future is not None:
+            trend_signals = signals_future.result()
+        else:
+            trend_signals = {
+                "google_trends": fetch_google_trends(("US", "IN"), contact) if include_google else [],
+                "reddit_terms": {},
+                "hn_terms": {},
+                "cross_feed_counts": {},
+            }
+        google_trends = trend_signals["google_trends"]
     for result in results:
         source, _feed_url, allowed_host = result["config"]
         if "error" in result:
@@ -251,30 +276,16 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
         LOGGER.info("No relevant news in the last %s hours; skipping today.", hours)
         return None
 
-    ranked = sorted(stories.values(), key=lambda s: (s["published"], s["source_url"]), reverse=True)
-    LOGGER.info(
-        "[1/6 Feeds] Summary: %d/%d feeds healthy, %d qualifying story(ies) found. Top candidates:",
-        successful_feeds,
-        len(feeds),
-        len(ranked),
-    )
-    for idx, candidate in enumerate(ranked[:5], start=1):
-        age_hours = (now - candidate["published"]).total_seconds() / 3600.0
-        LOGGER.info(
-            "[1/6 Feeds]   #%d [%-18s | age=%.1fh | tag=%s] %s",
-            idx,
-            candidate["source"],
-            age_hours,
-            candidate["topic_tag"],
-            candidate["text"],
-        )
-
     cross_feed_trends = extract_cross_feed_trends(stories)
-    trending_terms = list(dict.fromkeys(google_trends + cross_feed_trends))
+    trend_signals["cross_feed_counts"] = build_cross_feed_consensus(stories)
+    social_hot = list(trend_signals.get("reddit_terms") or {})[:10] + list(trend_signals.get("hn_terms") or {})[:8]
+    trending_terms = list(dict.fromkeys(google_trends + cross_feed_trends + social_hot))
     if trending_terms:
         LOGGER.info(
-            "[1/6 Trends] Collected %d Google Trends + %d cross-feed buzz term(s): %s",
+            "[1/6 Trends] Collected %d Google Trends + %d Reddit + %d HN + %d cross-feed terms: %s",
             len(google_trends),
+            len(trend_signals.get("reddit_terms") or {}),
+            len(trend_signals.get("hn_terms") or {}),
             len(cross_feed_trends),
             ", ".join(trending_terms[:8]),
         )
@@ -282,11 +293,47 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
     recent_texts = fetch_recent_thread_texts()
     known_sources = {cfg[0] for cfg in feeds} | {GITHUB_SOURCE_NAME, HF_SOURCE_NAME} | set(SPECIAL_SOURCE_NAMES)
     last_source = extract_last_posted_source(recent_texts, known_sources)
+    recent_history = extract_recent_history(recent_texts, known_sources)
     if last_source:
-        LOGGER.info("[Dedup] Last Threads post publisher=%r (will prefer variety within 12h).", last_source)
+        LOGGER.info("[Dedup] Last Threads post publisher=%r (will prefer variety).", last_source)
+
+    if use_trend_ranking:
+        # Pre-rank feed candidates by live social trends, cross-outlet consensus, velocity, freshness & variety
+        # so the hottest trending stories make it into original-article verification.
+        pre_scored: list[tuple[float, datetime, str, dict]] = []
+        for s in stories.values():
+            r_meta = score_story_candidate(s, signals=trend_signals, now=now, recent_history=recent_history)
+            s["pre_rank_score"] = r_meta["score"]
+            pre_scored.append((r_meta["score"], s["published"], s["source_url"], s))
+        pre_scored.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+        ranked = [item[3] for item in pre_scored]
+    else:
+        ranked = sorted(stories.values(), key=lambda s: (s["published"], s["source_url"]), reverse=True)
+
+    LOGGER.info(
+        "[1/6 Feeds] Summary: %d/%d feeds healthy, %d qualifying story(ies) found (ranking=%s). Top candidates:",
+        successful_feeds,
+        len(feeds),
+        len(ranked),
+        "trend_score" if use_trend_ranking else "recency",
+    )
+    for idx, candidate in enumerate(ranked[:5], start=1):
+        age_hours = (now - candidate["published"]).total_seconds() / 3600.0
+        score_bit = f" | score={candidate['pre_rank_score']:.1f}" if "pre_rank_score" in candidate else ""
+        LOGGER.info(
+            "[1/6 Feeds]   #%d [%-18s | age=%.1fh%s | tag=%s] %s",
+            idx,
+            candidate["source"],
+            age_hours,
+            score_bit,
+            candidate["topic_tag"],
+            candidate["text"],
+        )
+
+    verified_pool: list[dict] = []
     topic = None
     checked = 0
-    max_checks = 8 if len(feeds) > 5 else 5
+    max_checks = 10 if use_trend_ranking else (8 if len(feeds) > 5 else 5)
     for candidate in ranked:
         if is_duplicate_story(candidate["text"], recent_texts):
             LOGGER.info("[Dedup] Skipping already-posted or cross-outlet duplicate story: %s", candidate["text"])
@@ -308,28 +355,56 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
         )
         candidate["topic_tag"] = pick_topic_tag(candidate)
         candidate["discussion_prompt"] = pick_discussion_question(candidate)
-        if is_better_verified_story(candidate, topic, last_source):
-            topic = candidate  # Rank by confirmed publication + gentle publisher variety.
+        verified_pool.append(candidate)
+        if not use_trend_ranking and is_better_verified_story(candidate, topic, last_source):
+            topic = candidate  # Deterministic recency + 12h publisher variety when trend ranking is off.
 
     if source_mode == "all" and _should_scan_github_top_repos(len(feeds)):
         gh_story = fetch_github_top_repo_story(recent_texts, contact=contact, now=now)
         if gh_story is not None:
             gh_story["discussion_prompt"] = pick_discussion_question(gh_story)
-            if topic is None or is_better_verified_story(gh_story, topic, last_source):
+            verified_pool.append(gh_story)
+            if not use_trend_ranking and (topic is None or is_better_verified_story(gh_story, topic, last_source)):
                 topic = gh_story
 
     if source_mode == "all" and _should_scan_hf_top_models(len(feeds)):
         hf_story = fetch_hf_top_model_story(recent_texts, contact=contact, now=now)
         if hf_story is not None:
             hf_story["discussion_prompt"] = pick_discussion_question(hf_story)
-            if topic is None or is_better_verified_story(hf_story, topic, last_source):
+            verified_pool.append(hf_story)
+            if not use_trend_ranking and (topic is None or is_better_verified_story(hf_story, topic, last_source)):
                 topic = hf_story
 
     if source_mode == "all" and _should_scan_special_sources(len(feeds)):
         for sp_story in fetch_all_special_sources(recent_texts, contact=contact, now=now):
             sp_story["discussion_prompt"] = pick_discussion_question(sp_story)
-            if topic is None or is_better_verified_story(sp_story, topic, last_source):
+            verified_pool.append(sp_story)
+            if not use_trend_ranking and (topic is None or is_better_verified_story(sp_story, topic, last_source)):
                 topic = sp_story
+
+    if use_trend_ranking and verified_pool:
+        scored_verified: list[tuple[float, datetime, dict]] = []
+        for cand in verified_pool:
+            rank_info = score_story_candidate(cand, signals=trend_signals, now=now, recent_history=recent_history)
+            cand["ranking"] = rank_info
+            scored_verified.append((rank_info["score"], cand["published"], cand))
+        scored_verified.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        LOGGER.info("[1/6 Ranking] Top verified stories by social-trend & people-interest score:")
+        for r_idx, (_, _, cand) in enumerate(scored_verified[:5], start=1):
+            rk = cand["ranking"]
+            LOGGER.info(
+                "[1/6 Ranking]   #%d [score=%5.1f | trend=%.1f cons=%.1f vel=%.1f fresh=%.1f var=%+.1f | %s] %s",
+                r_idx,
+                rk["score"],
+                rk["trend_pts"],
+                rk["consensus_pts"],
+                rk["velocity_pts"],
+                rk["freshness_pts"],
+                rk["variety_pts"],
+                cand["source"],
+                cand["text"],
+            )
+        topic = scored_verified[0][2]
 
     if topic is None:
         LOGGER.info("No unposted story passed the original-source checks; skipping today.")
@@ -347,12 +422,18 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
     LOGGER.info("[Source check] Passed | checked=%s | SHA256=%s | date basis=%s",
                 topic["verification"]["checked_at"], topic["verification"]["sha256"],
                 topic["verification"]["publication_date_basis"])
+    rank_summary = (
+        f" | score={topic['ranking']['score']:.1f}/100 ({','.join(topic['ranking']['reasons']) or 'baseline'})"
+        if isinstance(topic.get("ranking"), dict)
+        else ""
+    )
     LOGGER.info(
-        "Selected %s headline published %s (%dh %dm ago) | topic_tag=%s | rumor=%s | matched_trends=%s | paragraphs=%d | url=%s",
+        "Selected %s headline published %s (%dh %dm ago)%s | topic_tag=%s | rumor=%s | matched_trends=%s | paragraphs=%d | url=%s",
         topic["source"],
         topic["published"].isoformat(),
         age_hrs,
         age_mins,
+        rank_summary,
         topic["topic_tag"],
         "YES" if topic.get("is_rumor") else "no",
         matched_trends or "none",
