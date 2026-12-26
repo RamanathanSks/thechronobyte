@@ -181,7 +181,8 @@ class GitHubTopReposSourceTests(unittest.TestCase):
 
         # Story works seamlessly with the 10-style Reel director & prompts.
         script = reel_script.build_local_reel_script(story)
-        self.assertEqual(len(script["beats"]), 6)
+        self.assertGreaterEqual(len(script["beats"]), 6)
+        self.assertLessEqual(len(script["beats"]), 9)
         _, usr_prompt = reel_script._build_reel_prompts(story, script)
         self.assertIn("GITHUB_REPO_CODE_INSPECTION", usr_prompt)
         self.assertIn("PagedAttentionEngine", usr_prompt)

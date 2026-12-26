@@ -325,7 +325,7 @@ def render_news_carousel(
     output_dir: str | Path,
     handle: str = "@thechronobyte",
     theme: str | None = None,
-    max_slides: int = 5,
+    max_slides: int = 10,
     stem: str = "card",
     discussion_prompt: str | None = None,
     source_images: list[dict] | list[Image.Image] | None = None,
@@ -333,7 +333,7 @@ def render_news_carousel(
     storyboard: dict | None = None,
     allow_ai_images: bool | None = None,
 ) -> list[Path]:
-    """Render a fresh multi-slide (2-5 cards) 1080x1350 Instagram carousel."""
+    """Render a dynamic multi-slide (2-10 cards) 1080x1350 Instagram carousel."""
     if max_slides < 2:
         return [
             render_news_card(
@@ -366,7 +366,7 @@ def render_news_carousel(
 
     spec = _compose_post_template(topic, coerced_imgs, live_theme, seed, explicit_theme=theme)
 
-    all_blocks = _build_body_blocks(topic, max_blocks=14, split_long=True, target_chars=230)
+    all_blocks = _build_body_blocks(topic, max_blocks=24, split_long=True, target_chars=250)
     deck, consumed_cover = _short_cover_deck(all_blocks, max_chars=165)
     remaining = all_blocks[consumed_cover:]
     extra_photos = coerced_imgs[1:]

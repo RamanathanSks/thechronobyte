@@ -168,7 +168,7 @@ def _pick_style_for_story(topic: dict, seed: int, has_photo: bool) -> str:
     return pool[seed % len(pool)]
 
 
-def collect_clean_facts(topic: dict, *, max_facts: int = 14) -> list[str]:
+def collect_clean_facts(topic: dict, *, max_facts: int = 24) -> list[str]:
     source = str(topic.get("source") or "")
     raw = list(topic.get("paragraphs") or []) + list(topic.get("content_blocks") or [])
     if not raw and topic.get("summary"):
@@ -205,14 +205,27 @@ def collect_clean_facts(topic: dict, *, max_facts: int = 14) -> list[str]:
     return facts
 
 
-def build_local_storyboard(topic: dict, source_images_count: int = 0) -> dict[str, Any]:
-    """Build a fresh, zero-boilerplate viral IG storyboard locally (used offline or as AI fallback)."""
+_DYNAMIC_SLIDE_KICKERS = (
+    "WHAT CHANGED",
+    "HOW IT WORKS",
+    "UNDER THE HOOD",
+    "KEY DETAILS",
+    "WHY IT MATTERS",
+    "WHAT'S NEXT",
+    "REAL-WORLD IMPACT",
+    "THE BOTTOM LINE",
+)
+
+
+def build_local_storyboard(topic: dict, source_images_count: int = 0, max_inner_slides: int = 8) -> dict[str, Any]:
+    """Build a dynamic, zero-boilerplate IG storyboard that scales slides (up to 10 total) to fit all key facts."""
     seed = story_seed(topic)
     source = str(topic.get("source") or "Tech").strip()
     is_rumor = bool(topic.get("is_rumor"))
     style = _pick_style_for_story(topic, seed, has_photo=source_images_count > 0)
-    facts = collect_clean_facts(topic)
+    facts = collect_clean_facts(topic, max_facts=24)
     cat_key = story_category_key(topic)
+    cap_inner = max(1, min(8, int(max_inner_slides)))
 
     raw_tag = clean_line(topic.get("topic_tag") or source).upper()
     if is_rumor:
@@ -220,15 +233,15 @@ def build_local_storyboard(topic: dict, source_images_count: int = 0) -> dict[st
     else:
         kicker = raw_tag[:22]
 
-    headline = auto_highlight_headline(shorten_clean(topic.get("text", ""), 96))
-    subline = facts[0] if (facts and len(facts[0]) <= 105 and style in {"verge_magazine", "cyber_bento", "swiss_brutalist"}) else ""
+    headline = auto_highlight_headline(shorten_clean(topic.get("text", ""), 104))
+    subline = facts[0] if (facts and len(facts[0]) <= 125 and style in {"verge_magazine", "cyber_bento", "swiss_brutalist"}) else ""
 
     slides: list[dict[str, Any]] = []
-    used_facts = 0
+    remaining = list(facts)
 
-    # Look for a real numeric hero stat in the article facts.
+    # Identify a real numeric hero stat in the article facts (if present) for a dedicated big_stat card.
     stat_hit: tuple[str, str] | None = None
-    for f in facts:
+    for f in remaining:
         m = STAT_RE.search(f)
         if m:
             tok = " ".join(m.group(0).split())
@@ -236,17 +249,26 @@ def build_local_storyboard(topic: dict, source_images_count: int = 0) -> dict[st
                 stat_hit = (tok, f)
                 break
 
-    # Slide 2: Secondary photo feature OR Big Stat OR Bento Grid.
-    if source_images_count >= 2 and facts:
-        f_lead = shorten_clean(facts[0], 210)
-        f_second = shorten_clean(facts[1], 210) if len(facts) > 1 else ""
-        slides.append({
-            "layout": "photo_caption",
-            "kicker": "UNCONFIRMED LEAK" if is_rumor else "WHAT CHANGED",
-            "headline": auto_highlight_headline(facts[0]) if len(facts[0]) <= 78 else "",
-            "body": f_second if (len(facts[0]) <= 78 and f_second) else f_lead,
-        })
-        used_facts = min(len(facts), 2 if (len(facts[0]) <= 78 and f_second) else 1)
+    # Slide 2: Lead context slide — photo_caption if extra photos exist, else big_stat, else bento_facts/bold_statement.
+    if source_images_count >= 2 and remaining:
+        f_lead = shorten_clean(remaining[0], 250)
+        f_second = shorten_clean(remaining[1], 250) if len(remaining) > 1 else ""
+        if len(remaining[0]) <= 84 and f_second:
+            slides.append({
+                "layout": "photo_caption",
+                "kicker": "UNCONFIRMED LEAK" if is_rumor else "WHAT CHANGED",
+                "headline": auto_highlight_headline(remaining[0]),
+                "body": f_second,
+            })
+            remaining = remaining[2:]
+        else:
+            slides.append({
+                "layout": "photo_caption",
+                "kicker": "UNCONFIRMED LEAK" if is_rumor else "WHAT CHANGED",
+                "headline": auto_highlight_headline(shorten_clean(remaining[0], 78)),
+                "body": f_second or f_lead,
+            })
+            remaining = remaining[2:] if f_second else remaining[1:]
     elif stat_hit is not None:
         tok, stat_sentence = stat_hit
         slides.append({
@@ -254,66 +276,114 @@ def build_local_storyboard(topic: dict, source_images_count: int = 0) -> dict[st
             "kicker": "BY THE NUMBERS",
             "stat": tok,
             "stat_label": raw_tag[:28],
-            "headline": auto_highlight_headline(shorten_clean(stat_sentence, 72)),
-            "body": shorten_clean(stat_sentence, 155),
+            "headline": auto_highlight_headline(shorten_clean(stat_sentence, 84)),
+            "body": shorten_clean(stat_sentence, 230),
         })
-        used_facts = 1
-    elif len(facts) >= 2:
-        tile_labels = ("WHAT'S NEW", "THE SHIFT", "ROLLOUT", "BOTTOM LINE")
+        remaining = [f for f in remaining if f != stat_sentence]
+    elif len(remaining) >= 2:
+        tile_labels = ("WHAT'S NEW", "THE SHIFT", "HOW IT WORKS", "BOTTOM LINE")
+        take = min(3, len(remaining))
         tiles = [
-            {"label": tile_labels[i % len(tile_labels)], "value": shorten_clean(f, 92)}
-            for i, f in enumerate(facts[:3])
+            {"label": tile_labels[i % len(tile_labels)], "value": shorten_clean(f, 130)}
+            for i, f in enumerate(remaining[:take])
         ]
         slides.append({
             "layout": "bento_facts",
             "kicker": "RUMOR BREAKDOWN" if is_rumor else "THE BREAKDOWN",
-            "headline": auto_highlight_headline(shorten_clean(topic.get("text", ""), 64)),
+            "headline": auto_highlight_headline(shorten_clean(topic.get("text", ""), 72)),
             "tiles": tiles,
         })
-        used_facts = min(len(facts), 3)
-    elif facts:
+        remaining = remaining[take:]
+    elif remaining:
         slides.append({
             "layout": "bold_statement",
             "kicker": "THE SCOOP" if is_rumor else "THE UPDATE",
-            "headline": auto_highlight_headline(shorten_clean(facts[0], 82)),
-            "body": shorten_clean(facts[0], 150) if len(facts[0]) > 85 else "",
+            "headline": auto_highlight_headline(shorten_clean(remaining[0], 88)),
+            "body": shorten_clean(remaining[0], 220) if len(remaining[0]) > 88 else "",
         })
-        used_facts = 1
+        remaining = remaining[1:]
 
-    # Slide 3: Another distinct visual beat if we have more fresh facts.
-    rem = [f for f in facts[used_facts:] if not (stat_hit and f == stat_hit[1])]
-    if rem:
-        if source_images_count >= 3:
-            r_lead = shorten_clean(rem[0], 210)
-            r_second = shorten_clean(rem[1], 210) if len(rem) > 1 else ""
+    # Dynamically add slides for ALL remaining facts up to cap_inner (up to 10 slides total w/ cover + closer)
+    # so rich articles, repos, papers, and product launches are explained clearly without losing details.
+    stat_used = any(s.get("layout") == "big_stat" for s in slides)
+    while remaining and len(slides) < cap_inner:
+        slide_pos = len(slides)
+        kicker_lbl = (
+            "TAKE WITH SALT"
+            if (is_rumor and slide_pos == cap_inner - 1)
+            else _DYNAMIC_SLIDE_KICKERS[slide_pos % len(_DYNAMIC_SLIDE_KICKERS)]
+        )
+        prev_layout = slides[-1]["layout"] if slides else ""
+
+        # Surface the big_stat card if we didn't use it on Slide 2 and its sentence is still pending.
+        if not stat_used and stat_hit is not None and stat_hit[1] in remaining:
+            tok, stat_sentence = stat_hit
+            slides.append({
+                "layout": "big_stat",
+                "kicker": "BY THE NUMBERS",
+                "stat": tok,
+                "stat_label": raw_tag[:28],
+                "headline": auto_highlight_headline(shorten_clean(stat_sentence, 84)),
+                "body": shorten_clean(stat_sentence, 230),
+            })
+            remaining = [f for f in remaining if f != stat_sentence]
+            stat_used = True
+            continue
+
+        # Extra verified source photo slide if available.
+        if source_images_count >= slide_pos + 2:
+            r_lead = shorten_clean(remaining[0], 250)
+            r_second = shorten_clean(remaining[1], 250) if len(remaining) > 1 else ""
             slides.append({
                 "layout": "photo_caption",
-                "kicker": "CLOSER LOOK",
-                "headline": auto_highlight_headline(rem[0]) if len(rem[0]) <= 78 else "",
-                "body": r_second if (len(rem[0]) <= 78 and r_second) else r_lead,
+                "kicker": kicker_lbl,
+                "headline": auto_highlight_headline(shorten_clean(remaining[0], 80)),
+                "body": r_second or r_lead,
             })
-        elif len(rem) >= 2 and (not slides or slides[-1]["layout"] != "bento_facts"):
-            tile_labels = ("ROLLOUT", "WHY IT MATTERS", "WATCH FOR")
+            remaining = remaining[2:] if r_second else remaining[1:]
+            continue
+
+        # Alternate cleanly between bento_facts (packs 3 crisp facts clearly) and bold_statement (1-2 fuller sentences).
+        if len(remaining) >= 3 and prev_layout != "bento_facts":
+            tile_labels = ("DETAIL", "IMPACT", "ROLLOUT", "CONTEXT")
+            take = 3
             slides.append({
                 "layout": "bento_facts",
-                "kicker": "WHAT TO KNOW",
-                "headline": auto_highlight_headline(shorten_clean(rem[0], 62)),
+                "kicker": kicker_lbl,
+                "headline": auto_highlight_headline(shorten_clean(remaining[0], 72)),
                 "tiles": [
-                    {"label": tile_labels[i % len(tile_labels)], "value": shorten_clean(f, 92)}
-                    for i, f in enumerate(rem[:3])
+                    {"label": tile_labels[i % len(tile_labels)], "value": shorten_clean(f, 130)}
+                    for i, f in enumerate(remaining[:take])
                 ],
             })
+            remaining = remaining[take:]
+        elif len(remaining) == 2 and prev_layout == "bold_statement":
+            slides.append({
+                "layout": "versus_split",
+                "kicker": kicker_lbl,
+                "headline": auto_highlight_headline(shorten_clean(remaining[0], 74)),
+                "left_label": "KEY DETAIL",
+                "left_text": shorten_clean(remaining[0], 160),
+                "right_label": "WHAT IT MEANS",
+                "right_text": shorten_clean(remaining[1], 160),
+            })
+            remaining = remaining[2:]
         else:
+            lead = remaining[0]
+            body = shorten_clean(remaining[1], 240) if len(remaining) > 1 else (
+                shorten_clean(lead, 240) if len(lead) > 92 else ""
+            )
             slides.append({
                 "layout": "bold_statement",
-                "kicker": "WORTH NOTING" if not is_rumor else "TAKE WITH SALT",
-                "headline": auto_highlight_headline(shorten_clean(rem[0], 82)),
-                "body": shorten_clean(rem[1], 140) if len(rem) > 1 else "",
+                "kicker": kicker_lbl,
+                "headline": auto_highlight_headline(shorten_clean(lead, 88)),
+                "body": body,
             })
+            remaining = remaining[2:] if len(remaining) > 1 else remaining[1:]
 
     q_pool = _LOCAL_CLOSER_QUESTIONS.get(cat_key, _LOCAL_CLOSER_QUESTIONS["default"])
     question = q_pool[seed % len(q_pool)]
-    trimmed_slides = slides[:3]
+    trimmed_slides = slides[:cap_inner]
     for s_idx, s_item in enumerate(trimmed_slides, start=1):
         focus_text = s_item.get("headline") or s_item.get("body") or " ".join(
             t.get("value", "") for t in (s_item.get("tiles") or [])[:2]
@@ -324,7 +394,7 @@ def build_local_storyboard(topic: dict, source_images_count: int = 0) -> dict[st
         "eyebrow": "RUMOR CHECK" if is_rumor else _LOCAL_EYEBROWS[seed % len(_LOCAL_EYEBROWS)],
         "question": question,
         "subtext": f"Unconfirmed report via {source}" if is_rumor else f"via {source}",
-        "image_prompt": build_relatable_image_prompt(topic, f"{topic.get('text', '')} {question}", variant_idx=4),
+        "image_prompt": build_relatable_image_prompt(topic, f"{topic.get('text', '')} {question}", variant_idx=len(trimmed_slides) + 1),
     }
 
     return {
@@ -382,7 +452,7 @@ def _validate_and_normalize_direction(
     cover_img_prompt = sanitize_image_prompt(raw_cover.get("image_prompt"), topic, headline, variant_idx=0)
 
     valid_slides: list[dict[str, Any]] = []
-    for s_idx, item in enumerate((raw.get("slides") if isinstance(raw.get("slides"), list) else [])[:3], start=1):
+    for s_idx, item in enumerate((raw.get("slides") if isinstance(raw.get("slides"), list) else [])[:8], start=1):
         if not isinstance(item, dict):
             continue
         layout = str(item.get("layout") or "bold_statement").strip().lower()
@@ -391,8 +461,8 @@ def _validate_and_normalize_direction(
         s_kicker = clean_line(item.get("kicker") or "").upper()[:28]
         if not s_kicker or contains_banned_cliche(s_kicker):
             s_kicker = "WHAT CHANGED" if not is_rumor else "THE LEAK"
-        s_headline = shorten_clean(clean_line(item.get("headline") or ""), 88)
-        s_body = shorten_clean(clean_line(item.get("body") or ""), 170)
+        s_headline = shorten_clean(clean_line(item.get("headline") or ""), 98)
+        s_body = shorten_clean(clean_line(item.get("body") or ""), 260)
 
         if any(URL_RE.search(val) or contains_banned_cliche(val) for val in (s_headline, s_body)):
             continue
@@ -417,7 +487,7 @@ def _validate_and_normalize_direction(
                 if not isinstance(t, dict):
                     continue
                 lbl = clean_line(t.get("label") or "").upper()[:22]
-                val = shorten_clean(clean_line(t.get("value") or ""), 95)
+                val = shorten_clean(clean_line(t.get("value") or ""), 135)
                 if lbl and val and not URL_RE.search(val):
                     tiles.append({"label": lbl, "value": val})
             if len(tiles) >= 2:
@@ -426,9 +496,9 @@ def _validate_and_normalize_direction(
                 slide_obj["layout"] = "bold_statement"
         elif layout == "versus_split":
             ll = clean_line(item.get("left_label") or "").upper()[:22]
-            lt = shorten_clean(clean_line(item.get("left_text") or ""), 125)
+            lt = shorten_clean(clean_line(item.get("left_text") or ""), 165)
             rl = clean_line(item.get("right_label") or "").upper()[:22]
-            rt = shorten_clean(clean_line(item.get("right_text") or ""), 125)
+            rt = shorten_clean(clean_line(item.get("right_text") or ""), 165)
             if ll and lt and rl and rt and not URL_RE.search(lt) and not URL_RE.search(rt):
                 slide_obj.update({"left_label": ll, "left_text": lt, "right_label": rl, "right_text": rt})
             else:
@@ -466,7 +536,7 @@ def _validate_and_normalize_direction(
         ]
         cleaned_ig = "\n\n".join(paras)
         if (
-            40 <= len(cleaned_ig) <= 1650
+            40 <= len(cleaned_ig) <= 1850
             and not URL_RE.search(cleaned_ig)
             and "@" not in cleaned_ig
             and "#" not in cleaned_ig
@@ -502,7 +572,12 @@ def _validate_and_normalize_direction(
                     cleaned_parts[0] = prefixed
             threads_posts = cleaned_parts
 
-    closer_img_prompt = sanitize_image_prompt(raw_closer.get("image_prompt"), topic, c_question, variant_idx=4)
+    closer_img_prompt = sanitize_image_prompt(
+        raw_closer.get("image_prompt"),
+        topic,
+        c_question,
+        variant_idx=len(valid_slides) + 1,
+    )
 
     return {
         "provider": str(raw.get("_provider") or "ai"),
@@ -517,16 +592,18 @@ def _validate_and_normalize_direction(
 
 def _build_director_prompts(topic: dict, source_images_count: int, suggested_style: str) -> tuple[str, str]:
     is_rumor = bool(topic.get("is_rumor"))
-    facts = collect_clean_facts(topic)
-    facts_block = "\n".join(f"- {f}" for f in facts[:8]) or f"- {topic.get('summary') or topic.get('text')}"
+    facts = collect_clean_facts(topic, max_facts=24)
+    facts_block = "\n".join(f"- {f}" for f in facts[:18]) or f"- {topic.get('summary') or topic.get('text')}"
     trends = ", ".join(topic.get("matched_trends") or []) or "none"
+    recommended_inner = max(2, min(8, (len(facts) + 1) // 2))
 
     system_prompt = (
         "You are the Creative Director & Social Editor for @thechronobyte, a top viral 2026 Instagram & Threads "
-        "page covering tech, gaming, mobile, AI, space, and leaks (visual peers: Pubity, Complex, Hypebeast, "
+        "page covering tech, gaming, mobile, AI, film, careers, and space (visual peers: Pubity, Complex, Hypebeast, "
         "The Verge, Highsnobiety, MKBHD).\n\n"
-        "YOUR GOAL: Make EVERY single post feel genuinely fresh, human-written, punchy, visually varied, and "
-        "100% native to current Instagram/Threads culture — NEVER like a corporate newsletter or AI template.\n\n"
+        "YOUR GOAL: Make EVERY single post crystal-clear, thorough, genuinely fresh, human-written, and visually varied — "
+        "NEVER omit important details or leave the reader confused! Explain WHAT happened, HOW it works, WHY it matters, "
+        "key numbers/specs, and any catch or rollout timeline.\n\n"
         "STRICT RULES:\n"
         "1. GROUNDING: Only use facts, numbers, dates, and claims from the supplied article. NEVER invent specs, "
         "prices, or benchmarks. Convert any first-person PR ('we announced', 'our team') to sharp third-person.\n"
@@ -534,32 +611,36 @@ def _build_director_prompts(topic: dict, source_images_count: int, suggested_sty
         "3. ANTI-TEMPLATE BAN: NEVER write 'KEY TAKEAWAYS', 'KEY TAKEAWAY', 'INSIDE THE RELEASE', 'OFFICIAL SOURCE', "
         "'YOUR TAKE?', 'Swipe through the cards for the full visual breakdown', 'Tap link in bio for the verified release', "
         "'In conclusion', 'delve into', or 'game-changing'.\n"
-        "4. VISUAL PUNCH: Cover headline MUST be 6-11 words with ==1 to 3 power words== wrapped in double-equals for "
+        "4. VISUAL PUNCH: Cover headline MUST be 6-12 words with ==1 to 3 power words== wrapped in double-equals for "
         "vibrant accent highlighting (e.g. 'Apple Reportedly Testing ==Variable Aperture== Camera for iPhone 18 Pro').\n"
-        "5. TIGHT SLIDES: Return 2 or 3 inner slides (no filler!). Mix layout types across slides "
-        "('photo_caption', 'big_stat', 'bento_facts', 'bold_statement', 'versus_split'). Keep each slide ultra-scannable "
-        "(12-28 words max per slide). Use 'big_stat' ONLY if a real number/price/metric appears in the article. "
-        "Use 'photo_caption' when extra photos exist.\n"
-        "6. HUMAN VOICE: Vary your Instagram caption and Threads style every post — crisp, witty, sharp, conversational. "
+        "5. DYNAMIC SLIDE COUNT & FULL CLARITY (DO NOT COMPROMISE ON CONTENT): Dynamically return **2 to 8 inner slides** "
+        "(4 to 10 total slides including cover + closer) based on how much information the story has! If a story is a "
+        "quick brief, 2-3 inner slides are plenty. If a story has rich technical details, benchmarks, architecture, "
+        "multiple features, or rollout caveats, ADD MORE SLIDES (4-8 inner slides) so every point is clearly explained "
+        "with breathing room (20-45 clear words per slide, complete sentences — never vague one-liners!). Mix layout types "
+        "('photo_caption', 'big_stat', 'bento_facts', 'bold_statement', 'versus_split'). Use 'big_stat' ONLY if a real "
+        "number/price/metric appears in the article. Use 'photo_caption' when extra photos exist.\n"
+        "6. HUMAN VOICE: Write a genuinely clear, informative Instagram caption (3-4 short paragraphs or crisp bullets "
+        "explaining the full story + why it matters) and punchy Threads posts. "
         "NO URLs, NO domain names, NO hashtags (#), NO @mentions, NO Markdown (**bold**) in any text field.\n"
         "7. UNIQUE PER-SLIDE VISUALS: NEVER repeat the same visual scene across slides! Write a distinct, concrete, "
         "100% story-relatable 'image_prompt' for 'cover', EVERY slide in 'slides', and 'closer'. Each prompt must depict "
-        "a DIFFERENT subject/camera angle directly tied to that slide's specific point (e.g. wide product hero vs macro "
-        "chip/lens detail vs real-world studio/gameplay scene) and end with 'photorealistic editorial photography, zero text, no words, no watermark'.\n\n"
+        "a DIFFERENT subject/camera angle directly tied to that slide's specific point and end with "
+        "'photorealistic editorial photography, zero text, no words, no watermark'.\n\n"
         "Return ONLY valid JSON matching this exact schema:\n"
         "{\n"
         '  "style": "one of: pubity_flash, complex_highlight, verge_magazine, cyber_bento, cinema_spotlight, swiss_brutalist, social_breaking",\n'
-        '  "cover": {"kicker": "1-3 uppercase words", "headline": "6-11 words with ==highlight==", "subline": "optional 0-12 words", "image_prompt": "distinct photorealistic hero scene, zero text"},\n'
+        '  "cover": {"kicker": "1-3 uppercase words", "headline": "6-12 words with ==highlight==", "subline": "optional 0-16 words", "image_prompt": "distinct photorealistic hero scene, zero text"},\n'
         '  "slides": [\n'
         '    {"layout": "photo_caption|big_stat|bento_facts|bold_statement|versus_split", "kicker": "2-4 fresh uppercase words", '
-        '"headline": "4-10 words with optional ==highlight==", "body": "1-2 short punchy sentences (max 155 chars)", '
+        '"headline": "5-12 words with optional ==highlight==", "body": "1-3 crystal-clear sentences explaining this point completely (max 245 chars)", '
         '"stat": "only for big_stat e.g. 2.4x or $599", "stat_label": "only for big_stat (2-4 words)", '
-        '"tiles": [{"label": "2-3 words", "value": "5-12 words"}], '
+        '"tiles": [{"label": "2-3 words", "value": "8-18 clear words explaining this detail"}], '
         '"left_label": "only for versus_split", "left_text": "...", "right_label": "...", "right_text": "...", '
         '"image_prompt": "distinct photorealistic visual specifically matching THIS slide, different angle from other slides, zero text"}\n'
         "  ],\n"
         '  "closer": {"eyebrow": "2-3 natural words e.g. BE HONEST or COP OR DROP?", "question": "fun specific debate question under 110 chars", "subtext": "short 3-7 word credit e.g. via MacRumors", "image_prompt": "distinct atmospheric closer photo matching the debate topic, zero text"},\n'
-        '  "ig_caption": "Fresh conversational IG caption (Line 1 hook under 95 chars, 2-3 short paragraphs, ends with natural question, NO URLs/hashtags/@mentions)",\n'
+        '  "ig_caption": "Clear, complete conversational IG caption (Line 1 hook under 95 chars, 3-4 informative paragraphs explaining the full story & why it matters, ends with natural question, NO URLs/hashtags/@mentions)",\n'
         '  "threads_posts": ["Part 1 punchy conversational Threads post under 470 chars w/ 1-2 emojis", "Optional Part 2 under 470 chars ending w/ a question"]\n'
         "}"
     )
@@ -570,6 +651,7 @@ def _build_director_prompts(topic: dict, source_images_count: int, suggested_sty
         f"IS_RUMOR: {'true' if is_rumor else 'false'}\n"
         f"TRENDING_MATCHES: {trends}\n"
         f"SOURCE_PHOTOS_AVAILABLE: {source_images_count}\n"
+        f"FACT_COUNT: {len(facts)} (recommended inner slides: {recommended_inner}, allowed: 2 to 8 inner slides)\n"
         f"SUGGESTED_STYLE_FOR_VARIETY: {suggested_style} (feel free to use this or pick another style from the list that fits best)\n"
         f"ORIGINAL_HEADLINE: {topic.get('text', '')}\n"
         f"VERIFIED_ARTICLE_FACTS:\n{facts_block}\n"

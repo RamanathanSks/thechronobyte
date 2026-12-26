@@ -111,12 +111,19 @@ def _extract_source_host(topic: dict) -> str:
 
 
 def _extract_story_facts(topic: dict, beats: list[dict[str, Any]], beat_files: list[str | None]) -> dict[str, Any]:
-    b0 = beats[0] if len(beats) > 0 else {}
-    b1 = beats[1] if len(beats) > 1 else {}
-    b2 = beats[2] if len(beats) > 2 else {}
-    b3 = beats[3] if len(beats) > 3 else {}
-    b4 = beats[4] if len(beats) > 4 else {}
-    b5 = beats[5] if len(beats) > 5 else {}
+    def _first_by_kind(kind: str, fallback_idx: int) -> dict[str, Any]:
+        for b in beats:
+            if isinstance(b, dict) and b.get("kind") == kind:
+                return b
+        return beats[fallback_idx] if 0 <= fallback_idx < len(beats) and isinstance(beats[fallback_idx], dict) else {}
+
+    b0 = _first_by_kind("hook", 0)
+    b1 = _first_by_kind("setup", 1)
+    dive_beats = [b for b in beats if isinstance(b, dict) and b.get("kind") == "deep_dive"]
+    b2 = dive_beats[0] if dive_beats else (beats[2] if len(beats) > 2 else {})
+    b3 = _first_by_kind("numbers", len(beats) - 3)
+    b4 = _first_by_kind("catch", len(beats) - 2)
+    b5 = _first_by_kind("interactive", len(beats) - 1)
 
     seed = story_seed(topic)
     cat = story_category_key(topic)
@@ -132,14 +139,14 @@ def _extract_story_facts(topic: dict, beats: list[dict[str, Any]], beat_files: l
     pub_dt = topic.get("published")
     date_short = pub_dt.strftime("%b %d, %Y").upper() if isinstance(pub_dt, datetime) else "VERIFIED"
 
-    bullets = [_truncate(str(x), 74) for x in (b2.get("bullets") or []) if str(x).strip()]
+    bullets = [_truncate(str(x), 92) for x in (b2.get("bullets") or []) if str(x).strip()]
     while len(bullets) < 3:
-        bullets.append(_truncate(summary if len(bullets) == 0 else headline, 68))
+        bullets.append(_truncate(summary if len(bullets) == 0 else headline, 86))
 
     sc3 = b3.get("visual_scene") if isinstance(b3.get("visual_scene"), dict) else {}
     hero_stat = _truncate(str(b3.get("stat") or sc3.get("stat") or "NEW"), 14)
     hero_stat_lbl = _truncate(str(b3.get("stat_label") or sc3.get("label") or brand.upper()), 26)
-    hero_sub = _truncate(str(b3.get("sub_fact") or sc3.get("footnote") or sc3.get("sub_fact") or summary), 110)
+    hero_sub = _truncate(str(b3.get("sub_fact") or sc3.get("footnote") or sc3.get("sub_fact") or summary), 124)
 
     bars = sc3.get("bars") if isinstance(sc3.get("bars"), list) and len(sc3.get("bars")) >= 2 else None
     if bars:
@@ -169,14 +176,15 @@ def _extract_story_facts(topic: dict, beats: list[dict[str, Any]], beat_files: l
     b3_mode = "tank" if (ui_domain == "dev" or has_numeric_stat) else "pipeline"
 
     setup_label = _truncate(str(b1.get("chip_label") or "WHAT CHANGED"), 26)
-    setup_text = _truncate(str(b1.get("chip_text") or summary), 112)
+    setup_text = _truncate(str(b1.get("chip_text") or summary), 124)
     receipt_cards = [
         {"k": "SOURCE", "tag": "RUMOR" if topic.get("is_rumor") else "VERIFIED", "v": f"{source} ({source_host}) · {date_short}"},
-        {"k": setup_label, "tag": brand.upper()[:12], "v": _truncate(setup_text, 68)},
-        {"k": hero_stat_lbl if has_numeric_stat else "KEY DETAIL", "tag": hero_stat[:12], "v": _truncate(bullets[0], 68)},
+        {"k": setup_label, "tag": brand.upper()[:12], "v": _truncate(setup_text, 78)},
+        {"k": hero_stat_lbl if has_numeric_stat else "KEY DETAIL", "tag": hero_stat[:12], "v": _truncate(bullets[0], 78)},
     ]
 
-    imgs = [beat_files[i] if i < len(beat_files) else None for i in range(6)]
+    img_slots = max(6, len(beats))
+    imgs = [beat_files[i] if i < len(beat_files) else None for i in range(img_slots)]
     first_img = next((x for x in imgs if x), None)
     imgs = [x or first_img for x in imgs]
 

@@ -172,7 +172,8 @@ class HuggingFaceTopModelsSourceTests(unittest.TestCase):
 
         # Story integrates cleanly into the 10-style Reel director & prompt builder.
         script = reel_script.build_local_reel_script(story)
-        self.assertEqual(len(script["beats"]), 6)
+        self.assertGreaterEqual(len(script["beats"]), 6)
+        self.assertLessEqual(len(script["beats"]), 9)
         _, usr_prompt = reel_script._build_reel_prompts(story, script)
         self.assertIn("HUGGINGFACE_MODEL_ARCHITECTURE_INSPECTION", usr_prompt)
         self.assertIn("DeepseekV3ForCausalLM", usr_prompt)

@@ -144,8 +144,10 @@ def synthesize_video_blueprint(
     has_photo = bool(any(facts.get("imgs") or []))
     beats = list(reel_script.get("beats") or [])
     b1_scene = beats[1].get("visual_scene") if len(beats) > 1 and isinstance(beats[1], dict) else {}
-    b3_scene = beats[3].get("visual_scene") if len(beats) > 3 and isinstance(beats[3], dict) else {}
-    b5 = beats[5] if len(beats) > 5 and isinstance(beats[5], dict) else {}
+    numbers_beat = next((b for b in beats if isinstance(b, dict) and b.get("kind") == "numbers"), beats[-3] if len(beats) >= 3 else {})
+    b3_scene = numbers_beat.get("visual_scene") if isinstance(numbers_beat, dict) else {}
+    closer_beat = next((b for b in reversed(beats) if isinstance(b, dict) and b.get("kind") == "interactive"), beats[-1] if beats else {})
+    dive_count = max(1, sum(1 for b in beats if isinstance(b, dict) and b.get("kind") == "deep_dive"))
 
     # Surface: pick dynamically from all 8 surfaces (exclude full-bleed photo if no photo available).
     surface_pool = SURFACE_MATERIALS if has_photo else tuple(s for s in SURFACE_MATERIALS if s != "cinema_letterbox_bleed")
@@ -175,7 +177,8 @@ def synthesize_video_blueprint(
     else:
         setup_layout = _pick_from(SETUP_LAYOUTS, digest, 14)
 
-    dive_layout = _pick_from(DIVE_LAYOUTS, digest, 16)
+    base_dive_idx = int.from_bytes(digest[16:18], "big") % len(DIVE_LAYOUTS)
+    dive_layouts = [DIVE_LAYOUTS[(base_dive_idx + k) % len(DIVE_LAYOUTS)] for k in range(dive_count)]
 
     if isinstance(b3_scene, dict) and b3_scene.get("type") == "animated_bar_chart" and digest[18] % 2 == 0:
         stat_layout = "stat_bar_race"
@@ -184,8 +187,8 @@ def synthesize_video_blueprint(
 
     twist_layout = _pick_from(TWIST_LAYOUTS, digest, 20)
 
-    # Beat 5 interactive module maps to the story's interactive closer mode (6 modes -> 5 rich UI modules).
-    closer_mode = str(b5.get("mode") or "vote").strip().lower()
+    # Final interactive module maps to the story's interactive closer mode (6 modes -> 5 rich UI modules).
+    closer_mode = str(closer_beat.get("mode") or "vote").strip().lower() if isinstance(closer_beat, dict) else "vote"
     closer_map = {
         "pause_specs": "interactive_pause_brief",
         "rate_meter": "interactive_rating_meter",
@@ -199,7 +202,7 @@ def synthesize_video_blueprint(
     beat_layouts = [
         hero_layout,
         setup_layout,
-        dive_layout,
+        *dive_layouts,
         stat_layout,
         twist_layout,
         closer_layout,
@@ -218,6 +221,7 @@ def synthesize_video_blueprint(
         "progress_style": progress_style,
         "accent_treatment": accent_treatment,
         "beat_layouts": beat_layouts,
+        "dive_count": dive_count,
         "closer_mode": closer_mode,
         "signature": signature,
     }
@@ -398,16 +402,20 @@ def _render_setup_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str, 
     </div>"""
 
 
-def _render_dive_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str, Any]) -> str:
+def _render_dive_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str, Any], *, beat_idx: int = 2) -> str:
     imgs = facts["imgs"]
-    title = str(beat_spec.get("title") or "KEY DETAILS")[:30]
-    bullets = facts["bullets"][:3]
+    title = str(beat_spec.get("title") or beat_spec.get("kicker") or "KEY DETAILS")[:32]
+    raw_b = [str(x).strip() for x in (beat_spec.get("bullets") or []) if str(x).strip()]
+    bullets = raw_b[:3] if raw_b else list(facts["bullets"][:3])
+    while len(bullets) < 3:
+        bullets.append(facts["bullets"][len(bullets) % len(facts["bullets"])])
+    pfx = f"s{beat_idx}"
 
     if layout == "dive_connected_nodes":
         rows = "".join(
-            f'<div class="dyn-node-item" id="s2-item-{i}">'
+            f'<div class="dyn-node-item" id="{pfx}-item-{i}">'
             f'  <span class="dyn-node-num">0{i + 1}</span>'
-            f'  <p>{html.escape(_trunc(txt, 66))}</p>'
+            f'  <p>{html.escape(_trunc(txt, 88))}</p>'
             f'</div>'
             for i, txt in enumerate(bullets)
         )
@@ -416,7 +424,7 @@ def _render_dive_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str, A
           <div class="dyn-section-h">{html.escape(title)}</div>
           <div class="dyn-nodes-stage">
             <svg class="dyn-spine-svg" viewBox="0 0 40 520" preserveAspectRatio="none">
-              <line id="s2-spine" x1="20" y1="20" x2="20" y2="500" stroke="var(--pop)" stroke-width="5" stroke-dasharray="480" stroke-dashoffset="480" />
+              <line id="{pfx}-spine" x1="20" y1="20" x2="20" y2="500" stroke="var(--pop)" stroke-width="5" stroke-dasharray="480" stroke-dashoffset="480" />
             </svg>
             <div class="dyn-node-list">{rows}</div>
           </div>
@@ -427,27 +435,27 @@ def _render_dive_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str, A
         <div class="dyn-bento-wrap">
           <div class="dyn-section-h">{html.escape(title)}</div>
           <div class="dyn-bento-grid">
-            <div class="dyn-card dyn-bento-wide" id="s2-item-0">
+            <div class="dyn-card dyn-bento-wide" id="{pfx}-item-0">
               <span class="dyn-eyebrow">01 · CORE DETAIL</span>
-              <p class="dyn-lead strong">{html.escape(_trunc(bullets[0], 72))}</p>
+              <p class="dyn-lead strong">{html.escape(_trunc(bullets[0], 92))}</p>
             </div>
-            <div class="dyn-card dyn-bento-sq" id="s2-item-1">
+            <div class="dyn-card dyn-bento-sq" id="{pfx}-item-1">
               <span class="dyn-eyebrow">02</span>
-              <p class="dyn-bento-p">{html.escape(_trunc(bullets[1], 56))}</p>
+              <p class="dyn-bento-p">{html.escape(_trunc(bullets[1], 78))}</p>
             </div>
-            <div class="dyn-card dyn-bento-sq accent-card" id="s2-item-2">
+            <div class="dyn-card dyn-bento-sq accent-card" id="{pfx}-item-2">
               <span class="dyn-eyebrow">03</span>
-              <p class="dyn-bento-p">{html.escape(_trunc(bullets[2], 56))}</p>
+              <p class="dyn-bento-p">{html.escape(_trunc(bullets[2], 78))}</p>
             </div>
           </div>
         </div>"""
 
     if layout == "dive_notification_cascade":
         cards = "".join(
-            f'<div class="dyn-card dyn-notif-card" id="s2-item-{i}">'
+            f'<div class="dyn-card dyn-notif-card" id="{pfx}-item-{i}">'
             f'  <span class="dyn-mono-tag">{html.escape(facts["monogram"])}</span>'
             f'  <div><div class="dyn-eyebrow">{html.escape(facts["source"])} · POINT 0{i + 1}</div>'
-            f'  <p class="dyn-notif-p">{html.escape(_trunc(txt, 66))}</p></div>'
+            f'  <p class="dyn-notif-p">{html.escape(_trunc(txt, 88))}</p></div>'
             f'</div>'
             for i, txt in enumerate(bullets)
         )
@@ -459,17 +467,17 @@ def _render_dive_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str, A
 
     # Default: dive_filmstrip_carousel
     strip = "".join(
-        f'<div class="dyn-card dyn-film-card" id="s2-item-{i}">'
-        f'  <div class="dyn-film-img">{_img(imgs[(i + 2) % len(imgs)], "dyn-cover-img")}</div>'
+        f'<div class="dyn-card dyn-film-card" id="{pfx}-item-{i}">'
+        f'  <div class="dyn-film-img">{_img(imgs[(beat_idx + i) % len(imgs)], "dyn-cover-img")}</div>'
         f'  <div class="dyn-film-meta"><span class="dyn-node-num">0{i + 1}</span>'
-        f'  <p>{html.escape(_trunc(txt, 62))}</p></div>'
+        f'  <p>{html.escape(_trunc(txt, 84))}</p></div>'
         f'</div>'
         for i, txt in enumerate(bullets)
     )
     return f"""
     <div class="dyn-film-wrap">
       <div class="dyn-section-h">{html.escape(title)}</div>
-      <div class="dyn-film-track" id="s2-track">{strip}</div>
+      <div class="dyn-film-track" id="{pfx}-track">{strip}</div>
     </div>"""
 
 
@@ -737,9 +745,9 @@ def _surface_background_html(surface: str, facts: dict[str, Any]) -> str:
     )
 
 
-def _progress_chrome_html(progress_style: str) -> str:
+def _progress_chrome_html(progress_style: str, beat_count: int = 6) -> str:
     if progress_style == "beat_pills":
-        pills = "".join(f'<span class="dyn-ppill" id="ppill-{i}"></span>' for i in range(6))
+        pills = "".join(f'<span class="dyn-ppill" id="ppill-{i}"></span>' for i in range(max(1, beat_count)))
         return f'<div class="dyn-prog-pills">{pills}</div>'
     if progress_style == "corner_counter":
         return '<div class="dyn-prog-bar"><i id="dyn-pfill"></i></div>'
@@ -749,6 +757,11 @@ def _progress_chrome_html(progress_style: str) -> str:
 def _build_motion_js(bp: dict[str, Any]) -> str:
     motion = bp["motion"]
     beat_layouts = bp["beat_layouts"]
+    beat_count = len(beat_layouts)
+    dive_indices = list(range(2, max(3, beat_count - 3)))
+    stat_idx = max(3, beat_count - 3)
+    twist_idx = max(4, beat_count - 2)
+    closer_idx = max(5, beat_count - 1)
 
     if motion == "whip_slide":
         enter_from = "{ opacity: 0, x: 90, scale: 0.96 }"
@@ -771,7 +784,23 @@ def _build_motion_js(bp: dict[str, Any]) -> str:
         enter_to = "{ opacity: 1, y: 0, duration: 0.36, ease: 'power2.out' }"
         exit_to = "{ opacity: 0, y: -24, duration: 0.20, ease: 'power2.in' }"
 
+    dive_anim_js = "\n".join(
+        f"""
+  // Deep-dive beat {di} sequential stagger
+  [0, 1, 2].forEach((idx) => {{
+    const item = document.getElementById("s{di}-item-" + idx);
+    if (item) {{
+      tl.fromTo(item, {{ opacity: 0, y: 34, scale: 0.95 }}, {{ opacity: 1, y: 0, scale: 1, duration: 0.42, ease: "back.out(1.4)" }}, b({di}).start + 0.25 + idx * 0.65);
+    }}
+  }});
+  if (document.getElementById("s{di}-spine")) {{
+    tl.to("#s{di}-spine", {{ strokeDashoffset: 0, duration: Math.max(1.2, (b({di}).end - b({di}).start) * 0.7), ease: "power2.out" }}, b({di}).start + 0.2);
+  }}"""
+        for di in dive_indices
+    )
+
     return f"""
+  const beatCount = {beat_count};
   const b = (i) => CFG.beats[i] || {{ start: i * 5, end: (i + 1) * 5 }};
 
   // Ambient background orb / flare motion
@@ -786,22 +815,22 @@ def _build_motion_js(bp: dict[str, Any]) -> str:
   }}
 
   // Beat pills progression
-  for (let i = 0; i < 6; i++) {{
+  for (let i = 0; i < beatCount; i++) {{
     const pill = document.getElementById("ppill-" + i);
     if (pill) {{
       tl.to(pill, {{ backgroundColor: CFG.pop, scaleY: 1.4, duration: 0.25 }}, b(i).start);
     }}
   }}
 
-  // Mid-reel interactive viewer prompt (pops in early, pulses mid-video, clears before Beat 5 closer)
+  // Mid-reel interactive viewer prompt (pops in early, pulses mid-video, clears before closer)
   if (document.getElementById("mid-interact-pill")) {{
     tl.fromTo("#mid-interact-pill", {{ opacity: 0, y: -20, scale: 0.9 }}, {{ opacity: 1, y: 0, scale: 1, duration: 0.38, ease: "back.out(1.7)" }}, b(0).start + 0.55);
-    tl.to("#mid-interact-pill", {{ scale: 1.06, duration: 0.32, yoyo: true, repeat: 1, ease: "sine.inOut" }}, b(3).start + 0.4);
-    tl.to("#mid-interact-pill", {{ opacity: 0, y: -14, duration: 0.25 }}, b(5).start - 0.15);
+    tl.to("#mid-interact-pill", {{ scale: 1.06, duration: 0.32, yoyo: true, repeat: 1, ease: "sine.inOut" }}, b({stat_idx}).start + 0.4);
+    tl.to("#mid-interact-pill", {{ opacity: 0, y: -14, duration: 0.25 }}, b({closer_idx}).start - 0.15);
   }}
 
   // Per-scene choreography using story's unique transition grammar ({motion})
-  for (let i = 0; i < 6; i++) {{
+  for (let i = 0; i < beatCount; i++) {{
     const el = document.getElementById("scene-" + i);
     if (!el) continue;
     const st = b(i).start;
@@ -811,7 +840,7 @@ def _build_motion_js(bp: dict[str, Any]) -> str:
     }} else {{
       tl.fromTo(el, {enter_from}, {enter_to}, st);
     }}
-    if (i < 5) {{
+    if (i < beatCount - 1) {{
       tl.to(el, {exit_to}, Math.max(st + 0.4, en - 0.24));
     }}
   }}
@@ -831,75 +860,65 @@ def _build_motion_js(bp: dict[str, Any]) -> str:
   if (document.getElementById("s1-accent")) {{
     tl.fromTo("#s1-accent", {{ opacity: 0.4, scaleX: 0.2 }}, {{ opacity: 1, scaleX: 1, duration: 0.65, ease: "power3.out" }}, b(1).start + 0.25);
   }}
+{dive_anim_js}
 
-  // Beat 2 sequential stagger ({beat_layouts[2]})
-  [0, 1, 2].forEach((idx) => {{
-    const item = document.getElementById("s2-item-" + idx);
-    if (item) {{
-      tl.fromTo(item, {{ opacity: 0, y: 34, scale: 0.95 }}, {{ opacity: 1, y: 0, scale: 1, duration: 0.42, ease: "back.out(1.4)" }}, b(2).start + 0.25 + idx * 0.65);
-    }}
-  }});
-  if (document.getElementById("s2-spine")) {{
-    tl.to("#s2-spine", {{ strokeDashoffset: 0, duration: Math.max(1.2, (b(2).end - b(2).start) * 0.7), ease: "power2.out" }}, b(2).start + 0.2);
-  }}
-
-  // Beat 3 data-viz animations ({beat_layouts[3]})
+  // Data-viz animations (beat {stat_idx})
   if (document.getElementById("s3-num")) {{
-    tl.fromTo("#s3-num", {{ opacity: 0, scale: 0.6 }}, {{ opacity: 1, scale: 1, duration: 0.52, ease: "back.out(2.0)" }}, b(3).start + 0.2);
+    tl.fromTo("#s3-num", {{ opacity: 0, scale: 0.6 }}, {{ opacity: 1, scale: 1, duration: 0.52, ease: "back.out(2.0)" }}, b({stat_idx}).start + 0.2);
   }}
   if (document.getElementById("s3-arc")) {{
     const targetOffset = Math.round(594 * (1 - Math.min(0.96, Math.max(0.45, CFG.cmpBPct || 0.84))));
-    tl.to("#s3-arc", {{ strokeDashoffset: targetOffset, duration: 1.25, ease: "power3.out" }}, b(3).start + 0.25);
+    tl.to("#s3-arc", {{ strokeDashoffset: targetOffset, duration: 1.25, ease: "power3.out" }}, b({stat_idx}).start + 0.25);
   }}
   if (document.getElementById("s3-bar-a")) {{
-    tl.fromTo("#s3-bar-a", {{ scaleX: 0 }}, {{ scaleX: CFG.cmpAPct || 0.4, duration: 0.8, ease: "power2.out" }}, b(3).start + 0.3);
+    tl.fromTo("#s3-bar-a", {{ scaleX: 0 }}, {{ scaleX: CFG.cmpAPct || 0.4, duration: 0.8, ease: "power2.out" }}, b({stat_idx}).start + 0.3);
   }}
   if (document.getElementById("s3-bar-b")) {{
-    tl.fromTo("#s3-bar-b", {{ scaleX: 0 }}, {{ scaleX: CFG.cmpBPct || 0.95, duration: 1.0, ease: "power3.out" }}, b(3).start + 0.55);
+    tl.fromTo("#s3-bar-b", {{ scaleX: 0 }}, {{ scaleX: CFG.cmpBPct || 0.95, duration: 1.0, ease: "power3.out" }}, b({stat_idx}).start + 0.55);
   }}
   if (document.getElementById("s3-ring-1")) {{
-    tl.fromTo("#s3-ring-1", {{ scale: 0.4, opacity: 0.75 }}, {{ scale: 1.55, opacity: 0, duration: 1.3, ease: "power2.out" }}, b(3).start + 0.25);
+    tl.fromTo("#s3-ring-1", {{ scale: 0.4, opacity: 0.75 }}, {{ scale: 1.55, opacity: 0, duration: 1.3, ease: "power2.out" }}, b({stat_idx}).start + 0.25);
   }}
   if (document.getElementById("s3-ring-2")) {{
-    tl.fromTo("#s3-ring-2", {{ scale: 0.4, opacity: 0.55 }}, {{ scale: 1.85, opacity: 0, duration: 1.5, ease: "power2.out" }}, b(3).start + 0.55);
+    tl.fromTo("#s3-ring-2", {{ scale: 0.4, opacity: 0.55 }}, {{ scale: 1.85, opacity: 0, duration: 1.5, ease: "power2.out" }}, b({stat_idx}).start + 0.55);
   }}
 
-  // Beat 4 contrast / twist animations ({beat_layouts[4]})
+  // Contrast / twist animations (beat {twist_idx})
   if (document.getElementById("s4-left")) {{
-    tl.fromTo("#s4-left", {{ opacity: 0, x: -42 }}, {{ opacity: 1, x: 0, duration: 0.44, ease: "power3.out" }}, b(4).start + 0.15);
+    tl.fromTo("#s4-left", {{ opacity: 0, x: -42 }}, {{ opacity: 1, x: 0, duration: 0.44, ease: "power3.out" }}, b({twist_idx}).start + 0.15);
   }}
   if (document.getElementById("s4-right")) {{
-    tl.fromTo("#s4-right", {{ opacity: 0, x: 42 }}, {{ opacity: 1, x: 0, duration: 0.44, ease: "power3.out" }}, b(4).start + 0.45);
+    tl.fromTo("#s4-right", {{ opacity: 0, x: 42 }}, {{ opacity: 1, x: 0, duration: 0.44, ease: "power3.out" }}, b({twist_idx}).start + 0.45);
   }}
   if (document.getElementById("s4-badge")) {{
-    tl.fromTo("#s4-badge", {{ opacity: 0, scale: 1.6, rotate: -14 }}, {{ opacity: 1, scale: 1, rotate: -6, duration: 0.42, ease: "back.out(2.2)" }}, b(4).start + 0.65);
+    tl.fromTo("#s4-badge", {{ opacity: 0, scale: 1.6, rotate: -14 }}, {{ opacity: 1, scale: 1, rotate: -6, duration: 0.42, ease: "back.out(2.2)" }}, b({twist_idx}).start + 0.65);
   }}
   if (document.getElementById("s4-m1")) {{
-    tl.fromTo("#s4-m1", {{ scaleX: 0 }}, {{ scaleX: 0.86, duration: 0.75, ease: "power2.out" }}, b(4).start + 0.4);
+    tl.fromTo("#s4-m1", {{ scaleX: 0 }}, {{ scaleX: 0.86, duration: 0.75, ease: "power2.out" }}, b({twist_idx}).start + 0.4);
   }}
   if (document.getElementById("s4-m2")) {{
-    tl.fromTo("#s4-m2", {{ scaleX: 0 }}, {{ scaleX: 0.62, duration: 0.75, ease: "power2.out" }}, b(4).start + 0.7);
+    tl.fromTo("#s4-m2", {{ scaleX: 0 }}, {{ scaleX: 0.62, duration: 0.75, ease: "power2.out" }}, b({twist_idx}).start + 0.7);
   }}
 
-  // Beat 5 interactive closer animations ({beat_layouts[5]})
+  // Interactive closer animations (beat {closer_idx})
   if (document.getElementById("s5-va")) {{
-    tl.fromTo("#s5-va", {{ opacity: 0, y: 26, scale: 0.9 }}, {{ opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "back.out(1.8)" }}, b(5).start + 0.3);
-    tl.to("#s5-va", {{ scale: 1.05, duration: 0.35, yoyo: true, repeat: 1, ease: "sine.inOut" }}, b(5).start + 1.3);
+    tl.fromTo("#s5-va", {{ opacity: 0, y: 26, scale: 0.9 }}, {{ opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "back.out(1.8)" }}, b({closer_idx}).start + 0.3);
+    tl.to("#s5-va", {{ scale: 1.05, duration: 0.35, yoyo: true, repeat: 1, ease: "sine.inOut" }}, b({closer_idx}).start + 1.3);
   }}
   if (document.getElementById("s5-vb")) {{
-    tl.fromTo("#s5-vb", {{ opacity: 0, y: 26, scale: 0.9 }}, {{ opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "back.out(1.8)" }}, b(5).start + 0.5);
-    tl.to("#s5-vb", {{ scale: 1.05, duration: 0.35, yoyo: true, repeat: 1, ease: "sine.inOut" }}, b(5).start + 2.0);
+    tl.fromTo("#s5-vb", {{ opacity: 0, y: 26, scale: 0.9 }}, {{ opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "back.out(1.8)" }}, b({closer_idx}).start + 0.5);
+    tl.to("#s5-vb", {{ scale: 1.05, duration: 0.35, yoyo: true, repeat: 1, ease: "sine.inOut" }}, b({closer_idx}).start + 2.0);
   }}
   if (document.getElementById("s5-meter")) {{
-    tl.fromTo("#s5-meter", {{ scaleX: 0 }}, {{ scaleX: 0.78, duration: 1.1, ease: "power2.out" }}, b(5).start + 0.35);
+    tl.fromTo("#s5-meter", {{ scaleX: 0 }}, {{ scaleX: 0.78, duration: 1.1, ease: "power2.out" }}, b({closer_idx}).start + 0.35);
   }}
   if (document.getElementById("s5-knob")) {{
-    tl.fromTo("#s5-knob", {{ left: "6%" }}, {{ left: "78%", duration: 1.1, ease: "power2.out" }}, b(5).start + 0.35);
+    tl.fromTo("#s5-knob", {{ left: "6%" }}, {{ left: "78%", duration: 1.1, ease: "power2.out" }}, b({closer_idx}).start + 0.35);
   }}
   [0, 1, 2, 3].forEach((idx) => {{
     const row = document.getElementById("s5-row-" + idx);
     if (row) {{
-      tl.fromTo(row, {{ opacity: 0, x: -24 }}, {{ opacity: 1, x: 0, duration: 0.34, ease: "power2.out" }}, b(5).start + 0.25 + idx * 0.25);
+      tl.fromTo(row, {{ opacity: 0, x: -24 }}, {{ opacity: 1, x: 0, duration: 0.34, ease: "power2.out" }}, b({closer_idx}).start + 0.25 + idx * 0.25);
     }}
   }});
 """
@@ -1186,18 +1205,29 @@ def build_dynamic_world_bundle(
     bp = synthesize_video_blueprint(topic, reel_script, facts)
     beats = list(reel_script.get("beats") or [])
     b1 = beats[1] if len(beats) > 1 and isinstance(beats[1], dict) else {}
-    b2 = beats[2] if len(beats) > 2 and isinstance(beats[2], dict) else {}
-    b5 = beats[5] if len(beats) > 5 and isinstance(beats[5], dict) else {}
+    dive_beats = [b for b in beats if isinstance(b, dict) and b.get("kind") == "deep_dive"]
+    if not dive_beats:
+        dive_beats = [beats[2] if len(beats) > 2 and isinstance(beats[2], dict) else {}]
+    closer_beat = next(
+        (b for b in reversed(beats) if isinstance(b, dict) and b.get("kind") == "interactive"),
+        beats[-1] if beats and isinstance(beats[-1], dict) else {},
+    )
 
     layouts = bp["beat_layouts"]
+    dive_count = bp.get("dive_count", 1)
     scenes = [
         _render_hero_beat(layouts[0], facts, date_label),
         _render_setup_beat(layouts[1], facts, b1),
-        _render_dive_beat(layouts[2], facts, b2),
-        _render_stat_beat(layouts[3], facts),
-        _render_twist_beat(layouts[4], facts),
-        _render_closer_beat(layouts[5], facts, b5, handle),
     ]
+    for di in range(dive_count):
+        db = dive_beats[min(di, len(dive_beats) - 1)]
+        scenes.append(_render_dive_beat(layouts[2 + di], facts, db, beat_idx=2 + di))
+    scenes.extend([
+        _render_stat_beat(layouts[2 + dive_count], facts),
+        _render_twist_beat(layouts[3 + dive_count], facts),
+        _render_closer_beat(layouts[4 + dive_count], facts, closer_beat, handle),
+    ])
+
     scenes_html = "".join(
         f'<div class="dyn-scene" id="scene-{idx}">{content}</div>'
         for idx, content in enumerate(scenes)
@@ -1215,7 +1245,7 @@ def build_dynamic_world_bundle(
     world_html = f"""
     <div class="dyn-world" data-blueprint="{html.escape(bp['signature'])}">
       {_surface_background_html(bp['surface'], facts)}
-      {_progress_chrome_html(bp['progress_style'])}
+      {_progress_chrome_html(bp['progress_style'], beat_count=len(scenes))}
       {mid_pill_html}
       <div class="dyn-stage">
         {scenes_html}

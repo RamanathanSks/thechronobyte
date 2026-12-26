@@ -11,7 +11,19 @@ HTTP_TIMEOUT = (5, 20)  # Connect and read timeouts, in seconds.
 PUBLISH_HTTP_TIMEOUT = (10, 60)  # Meta publish endpoints frequently take 20-40s.
 MAX_POST_LENGTH = 500  # Threads text limit (checked conservatively in UTF-8 bytes).
 MAX_IG_CAPTION_LENGTH = 2200  # Instagram Graph API caption limit.
-MAX_CAROUSEL_SLIDES = 5
+MAX_CAROUSEL_SLIDES = 10  # Instagram supports up to 10 slides per carousel.
+
+
+def resolve_max_carousel_slides() -> int:
+    """Resolve maximum carousel slides (2-10, defaulting to Instagram's native 10-slide cap)."""
+    raw = os.getenv("MAX_CAROUSEL_SLIDES", "").strip()
+    if not raw:
+        return MAX_CAROUSEL_SLIDES
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise ValueError("MAX_CAROUSEL_SLIDES must be an integer between 2 and 10.") from error
+    return max(2, min(10, value))
 
 
 def parse_bool_env(name: str, default: str) -> str:
