@@ -57,9 +57,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--source",
-        choices=("all", "feeds", "github-top-repos"),
+        choices=("all", "feeds", "github-top-repos", "huggingface-top-models"),
         default=None,
-        help="Override news source mode (all = feeds + GitHub Top 100, feeds = RSS/newsrooms only, github-top-repos = GitHub Top 100 & breakout repos).",
+        help="Override news source mode (all, feeds, github-top-repos, or huggingface-top-models).",
     )
     return parser
 

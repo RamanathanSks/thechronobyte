@@ -37,7 +37,8 @@ poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
 | | `trends.py` | Google Trends RSS + cross-feed entity buzz scoring |
 | | `dedup.py` | Cross-outlet duplicate detection & publisher variety scoring |
 | | `github_repos.py` | GitHub Top 100 & breakout repos scanner + code-level tree/manifest/entrypoint/README analyzer |
-| | `selection.py` | Concurrent feed + GitHub Top 100 scan & winning-story selection (`get_topic_of_the_day`) |
+| | `huggingface_models.py` | Hugging Face Top 100 & trending models scanner + `config.json`/safetensors/README architecture analyzer |
+| | `selection.py` | Concurrent feed + GitHub Top 100 + Hugging Face Top 100 scan & winning-story selection (`get_topic_of_the_day`) |
 | | `assets.py` | Verified photo download/dedup + stylesheet theme enrichment |
 | **AI Providers (`poster/ai/`)** | `llm.py` | Thin Gemini & Groq JSON/text HTTP clients with model fallback |
 | | `images.py` | Relatable prompt generation, Gemini/Pollinations Flux generation, zero-duplicate slot fill |

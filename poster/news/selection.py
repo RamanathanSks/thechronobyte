@@ -27,6 +27,7 @@ from poster.news.dedup import (
 )
 from poster.news.github_repos import GITHUB_SOURCE_NAME, fetch_github_top_repo_story
 from poster.news.http import approved_url, fetch_source
+from poster.news.huggingface_models import HF_SOURCE_NAME, fetch_hf_top_model_story
 from poster.news.parsing import (
     CONTENT_ENCODED_TAG,
     MAX_ARTICLE_BYTES,
@@ -58,6 +59,13 @@ def _should_scan_github_top_repos(feeds_count: int) -> bool:
     return feeds_count > 5
 
 
+def _should_scan_hf_top_models(feeds_count: int) -> bool:
+    raw = os.getenv("ENABLE_HF_TOP_MODELS", "").strip().lower()
+    if raw in {"true", "false"}:
+        return raw == "true"
+    return feeds_count > 5
+
+
 def _load_news_source(config: tuple, contact: str) -> dict:
     """Fetch/normalize one publisher; errors stay isolated from other sources."""
     source, url, host = config
@@ -75,7 +83,7 @@ def _load_news_source(config: tuple, contact: str) -> dict:
 
 
 def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
-    """Choose fresh, unposted news with verified context from official publishers & GitHub Top 100."""
+    """Choose fresh, unposted news with verified context from official publishers, GitHub Top 100 & Hugging Face Top 100."""
     now = now or datetime.now(timezone.utc)
     hours = int(os.getenv("MAX_NEWS_AGE_HOURS", "72"))
     if not 1 <= hours <= 168:
@@ -83,8 +91,8 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
     cutoff = now - timedelta(hours=hours)
     contact = contact_label()
     source_mode = os.getenv("NEWS_SOURCE_MODE", "all").strip().lower().replace("-", "_") or "all"
-    if source_mode not in {"all", "feeds", "github_top_repos"}:
-        raise ValueError("NEWS_SOURCE_MODE must be 'all', 'feeds', or 'github_top_repos'.")
+    if source_mode not in {"all", "feeds", "github_top_repos", "huggingface_top_models"}:
+        raise ValueError("NEWS_SOURCE_MODE must be 'all', 'feeds', 'github_top_repos', or 'huggingface_top_models'.")
 
     if source_mode == "github_top_repos":
         LOGGER.info("[1/6 Feeds] Dedicated GitHub Top 100 & breakout repo scan enabled.")
@@ -95,6 +103,16 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
             return None
         gh_story["discussion_prompt"] = pick_discussion_question(gh_story)
         return gh_story
+
+    if source_mode == "huggingface_top_models":
+        LOGGER.info("[1/6 Feeds] Dedicated Hugging Face Top 100 & trending model scan enabled.")
+        recent_texts = fetch_recent_thread_texts()
+        hf_story = fetch_hf_top_model_story(recent_texts, contact=contact, now=now)
+        if hf_story is None:
+            LOGGER.info("No unexplained Hugging Face Top 100 or trending model available; skipping today.")
+            return None
+        hf_story["discussion_prompt"] = pick_discussion_question(hf_story)
+        return hf_story
 
     stories = {}
     successful_feeds = 0
@@ -200,7 +218,10 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
 
     if not successful_feeds:
         raise ValueError("All news feeds failed; no post generated.")
-    if not stories and not (source_mode == "all" and _should_scan_github_top_repos(len(feeds))):
+    has_extra_sources = source_mode == "all" and (
+        _should_scan_github_top_repos(len(feeds)) or _should_scan_hf_top_models(len(feeds))
+    )
+    if not stories and not has_extra_sources:
         LOGGER.info("No relevant news in the last %s hours; skipping today.", hours)
         return None
 
@@ -233,7 +254,7 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
         )
 
     recent_texts = fetch_recent_thread_texts()
-    known_sources = {cfg[0] for cfg in feeds} | {GITHUB_SOURCE_NAME}
+    known_sources = {cfg[0] for cfg in feeds} | {GITHUB_SOURCE_NAME, HF_SOURCE_NAME}
     last_source = extract_last_posted_source(recent_texts, known_sources)
     if last_source:
         LOGGER.info("[Dedup] Last Threads post publisher=%r (will prefer variety within 12h).", last_source)
@@ -270,6 +291,13 @@ def get_topic_of_the_day(now: datetime | None = None) -> dict | None:
             gh_story["discussion_prompt"] = pick_discussion_question(gh_story)
             if topic is None or is_better_verified_story(gh_story, topic, last_source):
                 topic = gh_story
+
+    if source_mode == "all" and _should_scan_hf_top_models(len(feeds)):
+        hf_story = fetch_hf_top_model_story(recent_texts, contact=contact, now=now)
+        if hf_story is not None:
+            hf_story["discussion_prompt"] = pick_discussion_question(hf_story)
+            if topic is None or is_better_verified_story(hf_story, topic, last_source):
+                topic = hf_story
 
     if topic is None:
         LOGGER.info("No unposted story passed the original-source checks; skipping today.")

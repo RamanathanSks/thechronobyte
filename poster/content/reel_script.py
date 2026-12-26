@@ -732,6 +732,22 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
             "Explain clearly what this repo does at the code level, why it blew up on GitHub, and its standout architecture!\n"
         )
 
+    hf_model = topic.get("hf_model") if isinstance(topic.get("hf_model"), dict) else None
+    hf_block = ""
+    if hf_model:
+        hf_block = (
+            "\nHUGGINGFACE_MODEL_ARCHITECTURE_INSPECTION:\n"
+            f"- Model: {hf_model.get('model_id')} ({hf_model.get('likes_display')} likes, "
+            f"{hf_model.get('downloads_display')} monthly downloads, license={hf_model.get('license')})\n"
+            f"- Pipeline: {hf_model.get('pipeline_tag')} | Library: {hf_model.get('library_name') or 'Hub'} | "
+            f"Params: {hf_model.get('params_display') or 'N/A'}\n"
+            f"- Architecture (config.json): {hf_model.get('architecture') or hf_model.get('model_type') or 'N/A'} | "
+            f"Layers: {hf_model.get('layers') or 'N/A'} | Hidden: {hf_model.get('hidden_size') or 'N/A'} | "
+            f"Context: {hf_model.get('context_length') or 'N/A'} | MoE experts: {hf_model.get('moe_experts') or 'N/A'}\n"
+            "Explain clearly what this model does under the hood (architecture, layers/MoE/context), "
+            "why it blew up on Hugging Face, and how developers run it!\n"
+        )
+
     user_prompt = (
         f"SOURCE: {topic.get('source', 'Tech')}\n"
         f"TOPIC_TAG: {topic.get('topic_tag', 'Tech')}\n"
@@ -742,6 +758,7 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         f"HEADLINE: {topic.get('text', '')}\n"
         f"FULL_VERIFIED_ARTICLE_CONTEXT:\n{facts_block}\n"
         f"{gh_block}"
+        f"{hf_block}"
     )
     return system_prompt, user_prompt
 
