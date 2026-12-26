@@ -1,26 +1,26 @@
-# Chrono Byte — Automated Tech, Gaming & Space News Publisher
+# Chrono Byte — Automated Tech, Gaming, Film & Space News Publisher
 
-An MIT-licensed Python automation that monitors **46 curated tech, AI, hardware, gaming, mobile, and space sources**, verifies original publisher articles, and publishes twice daily to **Threads** and **Instagram** (alternating between bespoke **HTML5/CSS3 Carousels** and **45-second 6-beat AI Reels** with neural voiceover, synthesized music/SFX, and karaoke captions).
+An MIT-licensed Python automation that monitors **76 curated tech, AI, hardware, gaming, film, career, India tech, and space feeds plus 8 structured public APIs** (GitHub Top 100, Hugging Face Top 100, arXiv AI Papers, Steam Charts, Product Hunt, Hacker News, CISA KEV Security, and Spaceflight News), verifies original publisher articles, and publishes twice daily to **Threads** and **Instagram** (alternating between bespoke **HTML5/CSS3 Carousels** and **45-second 6-beat AI Reels** with neural voiceover, synthesized music/SFX, and karaoke captions).
 
 ## Project Structure
 
 ```text
 .
 ├── poster/                      # Core Python package (run with `python -m poster`)
-│   ├── cli.py                   # CLI entry point (--save-card, --save-reel, token refresh)
+│   ├── cli.py                   # CLI entry point (--save-card, --save-reel, --source, token refresh)
 │   ├── pipeline.py              # Daily orchestration (RunOptions, StoryBundle, preview/publish)
 │   ├── config.py                # Environment parsers & shared limits/timeouts
 │   ├── reporting.py             # UTC logging, GitHub Step Summary, secret-safe error formatting
-│   ├── news/                    # Feed catalog (46 sources), HTTPS fetch, HTML verify, trends, dedup
+│   ├── news/                    # Feed catalog (76 feeds + 8 APIs), HTTPS fetch, HTML verify, trends, dedup
 │   ├── ai/                      # Gemini & Groq JSON clients + zero-duplicate AI slide visuals
 │   ├── content/                 # Storyboard, 45s Reel script, Threads & Instagram copy/hashtags
 │   ├── render/
 │   │   ├── carousel/            # 1080×1350 carousel builder, HTML renderer + styles.css, Pillow fallback
-│   │   └── reel/                # 1080×1920 30fps Reels: HyperFrames 5-world GSAP engine + FFmpeg HUD fallback, audio mastering
+│   │   └── reel/                # 1080×1920 30fps Reels: HyperFrames dynamic composer + FFmpeg HUD fallback, audio mastering
 │   ├── publish/                 # Meta Graph clients (Threads & IG), media hosting, quota/spacing guards
 │   └── utils/                   # Pure text helpers, deterministic seeds, perceptual image dedup
 ├── hyperframes_studio/          # Node.js 22 + GSAP + HyperFrames runtime for 3D motion-graphics Reels
-├── tests/                       # 120+ offline unit & integration tests (zero live network calls)
+├── tests/                       # 130+ offline unit & integration tests (zero live network calls)
 ├── docs/
 │   ├── ARCHITECTURE.md          # Package map, data flow & where to edit common things
 │   └── CONFIGURATION.md         # Full environment variable reference
@@ -59,6 +59,9 @@ python -m poster --source github-top-repos --save-reel preview/github_repo.mp4
 # Preview an architecture-level breakdown of the next trending or Top 100 Hugging Face model
 python -m poster --source huggingface-top-models --save-reel preview/hf_model.mp4
 
+# Preview any structured API source (arxiv, steam-charts, product-hunt, hacker-news, cisa-security, spaceflight)
+python -m poster --source arxiv --save-reel preview/arxiv.mp4
+
 # Renew long-lived Meta tokens locally (refused in CI)
 THREADS_ACCESS_TOKEN="..." python -m poster --refresh-token
 IG_ACCESS_TOKEN="..." python -m poster --refresh-ig-token
@@ -78,7 +81,7 @@ ruff check poster tests post_daily.py
 
 ## Sources and Accuracy
 
-Every run scans **46 approved endpoints** (29 official company feeds/newsrooms/sitemaps plus 17 curated tech, gaming, and mobile outlets; see [poster/news/catalog.py](poster/news/catalog.py) and [SOURCES.md](SOURCES.md)).
+Every run scans **76 approved RSS/newsroom/sitemap endpoints plus 8 structured public APIs** (see [poster/news/catalog.py](poster/news/catalog.py), [poster/news/special_sources.py](poster/news/special_sources.py), and [SOURCES.md](SOURCES.md)).
 
 Before any candidate story can be selected:
 

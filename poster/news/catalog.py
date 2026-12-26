@@ -56,6 +56,42 @@ NEWS_FEEDS = (
     ("Gizmodo", "https://gizmodo.com/feed", "gizmodo.com"),
     ("TechSpot", "https://www.techspot.com/backend.xml", "www.techspot.com"),
     ("NotebookCheck", "https://www.notebookcheck.net/News.152.100.html", "www.notebookcheck.net"),
+    # Expanded AI, deep tech & big-tech engineering blogs.
+    ("Ars Technica", "https://feeds.arstechnica.com/arstechnica/index", "arstechnica.com"),
+    ("MIT Technology Review", "https://www.technologyreview.com/feed/", "www.technologyreview.com"),
+    ("Wired", "https://www.wired.com/feed/rss", "www.wired.com"),
+    ("Hugging Face Blog", "https://huggingface.co/blog/feed.xml", "huggingface.co"),
+    ("Mistral AI", "https://mistral.ai/news", "mistral.ai"),
+    ("Cohere", "https://cohere.com/blog", "cohere.com"),
+    ("Netflix TechBlog", "https://netflixtechblog.com/feed", "netflixtechblog.com"),
+    ("Discord Engineering", "https://discord.com/blog/rss.xml", "discord.com"),
+    ("Uber Engineering", "https://www.uber.com/en-US/blog/engineering/rss/", "www.uber.com"),
+    # Hardware & silicon newsrooms.
+    ("Intel", "https://newsroom.intel.com/feed/", "newsroom.intel.com"),
+    ("Qualcomm", "https://www.qualcomm.com/news/releases/rss", "www.qualcomm.com"),
+    ("ARM", "https://newsroom.arm.com/feed", "newsroom.arm.com"),
+    ("VideoCardz", "https://videocardz.com/rss-feed", "videocardz.com"),
+    ("ServeTheHome", "https://www.servethehome.com/feed/", "www.servethehome.com"),
+    # Expanded gaming news & platforms.
+    ("Nintendo", "https://www.nintendo.com/us/whatsnew/", "www.nintendo.com"),
+    ("Steam News", "https://store.steampowered.com/feeds/news.xml", "store.steampowered.com"),
+    ("VGC", "https://www.videogameschronicle.com/feed/", "www.videogameschronicle.com"),
+    ("Gematsu", "https://www.gematsu.com/feed", "www.gematsu.com"),
+    ("GamesRadar+", "https://www.gamesradar.com/feeds.xml", "www.gamesradar.com"),
+    # Film & streaming.
+    ("Variety", "https://variety.com/v/film/feed/", "variety.com"),
+    ("The Hollywood Reporter", "https://www.hollywoodreporter.com/c/movies/feed/", "www.hollywoodreporter.com"),
+    ("Deadline", "https://deadline.com/v/film/feed/", "deadline.com"),
+    ("Collider", "https://collider.com/feed/", "collider.com"),
+    ("Netflix Tudum", "https://www.netflix.com/tudum/articles", "www.netflix.com"),
+    # Tech careers & engineering industry.
+    ("Pragmatic Engineer", "https://newsletter.pragmaticengineer.com/feed", "newsletter.pragmaticengineer.com"),
+    ("Stack Overflow Blog", "https://stackoverflow.blog/feed/", "stackoverflow.blog"),
+    ("Levels.fyi", "https://www.levels.fyi/blog/feed.xml", "www.levels.fyi"),
+    # India tech, startups & space.
+    ("ISRO", "https://www.isro.gov.in/Press.html", "www.isro.gov.in"),
+    ("Inc42", "https://inc42.com/feed/", "inc42.com"),
+    ("Entrackr", "https://entrackr.com/rss", "entrackr.com"),
 )
 
 
@@ -76,12 +112,31 @@ SOURCE_CATEGORIES = {
     "Tom's Hardware": "Computer Hardware", "XDA Developers": "Mobile Phones",
     "Engadget": "Tech Industry", "Gizmodo": "Tech Industry",
     "TechSpot": "Computer Hardware", "NotebookCheck": "Upcoming Tech",
+    "Ars Technica": "Tech Industry", "MIT Technology Review": "Artificial Intelligence",
+    "Wired": "Tech Industry", "Hugging Face Blog": "Artificial Intelligence",
+    "Mistral AI": "Artificial Intelligence", "Cohere": "Artificial Intelligence",
+    "Netflix TechBlog": "Developer Tools", "Discord Engineering": "Developer Tools",
+    "Uber Engineering": "Developer Tools", "Intel": "Computer Hardware",
+    "Qualcomm": "Computer Hardware", "ARM": "Computer Hardware",
+    "VideoCardz": "Computer Hardware", "ServeTheHome": "Computer Hardware",
+    "Nintendo": "Video Games", "Steam News": "Video Games", "VGC": "Video Games",
+    "Gematsu": "Video Games", "GamesRadar+": "Video Games",
+    "Variety": "Film and Streaming", "The Hollywood Reporter": "Film and Streaming",
+    "Deadline": "Film and Streaming", "Collider": "Film and Streaming", "Netflix Tudum": "Film and Streaming",
+    "Pragmatic Engineer": "Tech Careers", "Stack Overflow Blog": "Tech Careers",
+    "Levels.fyi": "Tech Careers", "ISRO": "Space Programs",
+    "Inc42": "Tech Industry", "Entrackr": "Tech Industry",
+    # Structured API sources
     "GitHub Top 100": "Developer Tools", "Hugging Face Top 100": "Artificial Intelligence",
+    "arXiv AI Papers": "AI Research", "Steam Charts": "Video Games",
+    "Product Hunt": "New Technology", "Hacker News": "Developer Tools",
+    "CISA Security": "Cybersecurity", "Spaceflight News": "Space Programs",
 }
 
 
 REQUIRES_TECH_MATCH = frozenset({
     "Amazon", "Comcast", "IBM", "The Verge", "TechCrunch", "Engadget", "Gizmodo", "Polygon", "IGN",
+    "Wired", "Inc42", "Entrackr",
 })
 
 
@@ -91,6 +146,11 @@ NEWSROOM_PATHS = {
     "Notion": r"^/blog/[^/]+/?$",
     "JPMorganChase": r"^/about/technology/blog/[^/]+/?$",
     "Comcast": r"^/(?:press/releases|stories|news-information/news-feed)/.+$",
+    "Mistral AI": r"^/news/[^/]+/?$",
+    "Cohere": r"^/blog/[^/]+/?$",
+    "Nintendo": r"^/us/whatsnew/[^/]+/?$",
+    "Netflix Tudum": r"^/tudum/articles/[^/]+/?$",
+    "ISRO": r"^/[^/]+\.html$",
 }
 
 
@@ -101,12 +161,15 @@ MAX_NEWSROOM_ARTICLES = 6
 PUBLISHER_HOSTS = {
     "deepmind.google": ("deepmind.google", "blog.google"),
     "www.macrumors.com": ("www.macrumors.com", "feeds.macrumors.com"),
+    "arstechnica.com": ("arstechnica.com", "feeds.arstechnica.com"),
     "github.com": ("github.com", "api.github.com", "raw.githubusercontent.com"),
     "huggingface.co": ("huggingface.co", "cdn-thumbnails.huggingface.co"),
+    "arxiv.org": ("arxiv.org", "export.arxiv.org"),
+    "store.steampowered.com": ("store.steampowered.com", "api.steampowered.com"),
 }
 
 
-RUMOR_SOFT_SOURCES = frozenset({"MacRumors"})
+RUMOR_SOFT_SOURCES = frozenset({"MacRumors", "VideoCardz"})
 
 
 SOURCE_EMOJIS = {
@@ -120,5 +183,16 @@ SOURCE_EMOJIS = {
     "9to5Mac": "🍎", "9to5Google": "📱", "Android Authority": "📱", "Android Police": "📱",
     "MacRumors": "👀", "The Verge": "⚡", "TechCrunch": "🚀", "Tom's Hardware": "⚙️",
     "XDA Developers": "📱", "Engadget": "🔌", "Gizmodo": "🛰️", "TechSpot": "🖥️",
-    "NotebookCheck": "🔮", "GitHub Top 100": "⭐", "Hugging Face Top 100": "🤗",
+    "NotebookCheck": "🔮",
+    "Ars Technica": "🔬", "MIT Technology Review": "🧠", "Wired": "⚡",
+    "Hugging Face Blog": "🤗", "Mistral AI": "🌪️", "Cohere": "🧬",
+    "Netflix TechBlog": "🎬", "Discord Engineering": "💬", "Uber Engineering": "🚗",
+    "Intel": "⚙️", "Qualcomm": "📡", "ARM": "🔧", "VideoCardz": "🎛️", "ServeTheHome": "🖥️",
+    "Nintendo": "🍄", "Steam News": "🎮", "VGC": "🎮", "Gematsu": "🕹️", "GamesRadar+": "🎮",
+    "Variety": "🎬", "The Hollywood Reporter": "🎥", "Deadline": "🎞️", "Collider": "🍿", "Netflix Tudum": "🎬",
+    "Pragmatic Engineer": "💼", "Stack Overflow Blog": "🧑‍💻", "Levels.fyi": "📈",
+    "ISRO": "🚀", "Inc42": "🇮🇳", "Entrackr": "🚀",
+    "GitHub Top 100": "⭐", "Hugging Face Top 100": "🤗",
+    "arXiv AI Papers": "📄", "Steam Charts": "🏆", "Product Hunt": "🐱",
+    "Hacker News": "🟠", "CISA Security": "🚨", "Spaceflight News": "🛰️",
 }

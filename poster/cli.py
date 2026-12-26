@@ -57,9 +57,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--source",
-        choices=("all", "feeds", "github-top-repos", "huggingface-top-models"),
+        choices=(
+            "all",
+            "feeds",
+            "github-top-repos",
+            "huggingface-top-models",
+            "arxiv",
+            "steam-charts",
+            "product-hunt",
+            "hacker-news",
+            "cisa-security",
+            "spaceflight",
+        ),
         default=None,
-        help="Override news source mode (all, feeds, github-top-repos, or huggingface-top-models).",
+        help="Override news source mode (all, feeds, github-top-repos, huggingface-top-models, arxiv, steam-charts, product-hunt, hacker-news, cisa-security, or spaceflight).",
     )
     return parser
 
