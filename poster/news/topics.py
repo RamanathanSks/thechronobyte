@@ -38,11 +38,20 @@ def pick_topic_tag(topic: dict) -> str:
     combined = f"{topic['text']} {topic.get('summary', '')}"
     if PRICE_PATTERN.search(topic["text"]) and HARDWARE_TOPIC_PATTERN.search(combined):
         tag = "Component Prices"
-    elif topic["source"] in {"NASA"} or re.search(r"\b(spacecraft|rocket|satellite|artemis|starship)\b", combined, re.I):
+    elif topic["source"] in {"NASA", "ISRO", "Spaceflight News"} or re.search(
+        r"\b(spacecraft|rocket|satellite|artemis|starship|isro|spacex)\b", combined, re.I
+    ):
         tag = "Space Programs"
+    elif topic["source"] in {"Variety", "The Hollywood Reporter", "Deadline", "Collider", "Netflix Tudum"}:
+        tag = "Film and Streaming"
+    elif topic["source"] in {"Pragmatic Engineer", "Stack Overflow Blog", "Levels.fyi"}:
+        tag = "Tech Careers"
     elif re.search(r"\b(smartphones?|iphone|galaxy|pixel\s+\d|mobile phones?|android\s+\d+|ios\s+\d+)\b", combined, re.I):
         tag = "Mobile Phones"
-    elif topic["source"] in {"Xbox", "PlayStation", "IGN", "Eurogamer", "PC Gamer", "Polygon"} or re.search(
+    elif topic["source"] in {
+        "Xbox", "PlayStation", "Nintendo", "Steam News", "Steam Charts",
+        "IGN", "Eurogamer", "PC Gamer", "Polygon", "VGC", "Gematsu", "GamesRadar+",
+    } or re.search(
         r"\b(video games?|gaming|gameplay|ps5|ps6|nintendo switch|gta\s*(?:vi|6))\b", combined, re.I
     ):
         tag = "Video Games"
@@ -68,19 +77,19 @@ def pick_topic_tag(topic: dict) -> str:
         tag = "Upcoming Tech"
     else:
         tag = SOURCE_CATEGORIES.get(topic["source"], "New Technology")
-    return re.sub(r"[.&]+", "", tag).strip()[:50]
+    return re.sub(r"\s+", " ", re.sub(r"[.&]+", "", tag)).strip()[:50]
 
 
 def story_category_key(topic: dict) -> str:
     if topic.get("is_rumor"):
         return "rumor"
     combined = f"{topic.get('source', '')} {topic.get('topic_tag', '')} {topic.get('text', '')}".lower()
-    if any(k in combined for k in ("game", "gaming", "xbox", "playstation", "ps5", "ps6", "nintendo", "ign", "eurogamer", "pc gamer", "polygon")):
+    if any(k in combined for k in ("game", "gaming", "xbox", "playstation", "ps5", "ps6", "nintendo", "steam", "ign", "eurogamer", "pc gamer", "polygon", "vgc", "gematsu", "gamesradar")):
         return "gaming"
     if any(k in combined for k in ("iphone", "galaxy", "pixel", "android", "ios", "mobile", "phone", "smartphone")):
         return "mobile"
-    if any(k in combined for k in ("nasa", "space", "rocket", "starship", "artemis")):
+    if any(k in combined for k in ("nasa", "isro", "space", "rocket", "starship", "artemis", "spacex")):
         return "space"
-    if any(k in combined for k in ("ai", "openai", "chatgpt", "gemini", "claude", "llm", "neural")):
+    if any(k in combined for k in ("ai", "openai", "chatgpt", "gemini", "claude", "llm", "neural", "arxiv", "hugging face")):
         return "ai"
     return "default"

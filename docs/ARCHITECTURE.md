@@ -12,7 +12,7 @@ poster/cli.py              Parse CLI flags, configure logging, catch/redact erro
    │
    ▼
 poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
-   ├── 1. poster/news/     Scan 46 feeds/newsrooms concurrently -> verify original HTML -> score trends -> dedup
+   ├── 1. poster/news/     Scan 76 feeds/newsrooms + 8 public APIs concurrently -> verify original HTML -> score trends -> dedup
    ├── 2. poster/news/assets.py   Download verified photos + scrape live publisher CSS palette
    ├── 3. poster/content/  Draft Threads copy, IG caption, carousel storyboard or 45s Reel script
    │       └── poster/ai/  Optional Gemini / Groq JSON direction + unique AI slide visuals
@@ -24,11 +24,11 @@ poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
 
 | Layer | Directory / File | Responsibility |
 | --- | --- | --- |
-| **Entry & Orchestration** | `poster/cli.py`, `poster/__main__.py`, `post_daily.py` | CLI flags (`--save-card`, `--save-reel`, `--refresh-token`, `--refresh-ig-token`) |
+| **Entry & Orchestration** | `poster/cli.py`, `poster/__main__.py`, `post_daily.py` | CLI flags (`--save-card`, `--save-reel`, `--source`, `--refresh-token`, `--refresh-ig-token`) |
 | | `poster/pipeline.py` | `RunOptions`, `StoryBundle`, preview vs. live publish flow |
 | | `poster/config.py` | Environment variable parsers, shared HTTP timeouts & platform limits |
 | | `poster/reporting.py` | UTC logging, startup config banner, GitHub Step Summary, secret-redacted errors |
-| **News Discovery (`poster/news/`)** | `catalog.py` | All 46 approved feeds/newsrooms, host aliases, categories, emojis |
+| **News Discovery (`poster/news/`)** | `catalog.py` | All 76 approved feeds/newsrooms, host aliases, categories, emojis |
 | | `http.py` | Hardened HTTPS fetcher restricted to approved publisher hosts |
 | | `parsing.py` | RSS/Atom/newsroom/sitemap readers and HTML article extractors |
 | | `verify.py` | Original-article headline/canonical/date checks, rumor guard, price evidence |
@@ -38,7 +38,8 @@ poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
 | | `dedup.py` | Cross-outlet duplicate detection & publisher variety scoring |
 | | `github_repos.py` | GitHub Top 100 & breakout repos scanner + code-level tree/manifest/entrypoint/README analyzer |
 | | `huggingface_models.py` | Hugging Face Top 100 & trending models scanner + `config.json`/safetensors/README architecture analyzer |
-| | `selection.py` | Concurrent feed + GitHub Top 100 + Hugging Face Top 100 scan & winning-story selection (`get_topic_of_the_day`) |
+| | `special_sources.py` | 6 structured public APIs (arXiv AI Papers, Steam Charts, Product Hunt, Hacker News, CISA Security KEV, Spaceflight News) |
+| | `selection.py` | Concurrent 76-feed + 8-API scan & winning-story selection (`get_topic_of_the_day`) |
 | | `assets.py` | Verified photo download/dedup + stylesheet theme enrichment |
 | **AI Providers (`poster/ai/`)** | `llm.py` | Thin Gemini & Groq JSON/text HTTP clients with model fallback |
 | | `images.py` | Relatable prompt generation, Gemini/Pollinations Flux generation, zero-duplicate slot fill |

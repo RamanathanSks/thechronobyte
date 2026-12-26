@@ -15,8 +15,9 @@ All runtime behavior is controlled via environment variables (see `.env.example`
 | `ENABLE_GOOGLE_TRENDS` | `true` | Pull Google Trends RSS (`US`, `IN`) to boost trending tags and hashtags. |
 | `ENABLE_GITHUB_TOP_REPOS` | auto | Enable/disable scanning GitHub's Top 100 starred + breakout repositories with code-level inspection. |
 | `ENABLE_HF_TOP_MODELS` | auto | Enable/disable scanning Hugging Face's Top 100 liked + trending models with `config.json` architecture inspection. |
+| `ENABLE_SPECIAL_SOURCES` | auto | Enable/disable the 6 structured public APIs (arXiv AI Papers, Steam Charts, Product Hunt, Hacker News, CISA Security KEV, Spaceflight News). |
 | `HF_TOKEN` | *(empty)* | Optional Hugging Face bearer token for higher Hub API rate limits. |
-| `NEWS_SOURCE_MODE` | `all` | `all`, `feeds`, `github_top_repos`, or `huggingface_top_models` (also `--source huggingface-top-models`). |
+| `NEWS_SOURCE_MODE` | `all` | `all`, `feeds`, `github_top_repos`, `huggingface_top_models`, `arxiv`, `steam_charts`, `product_hunt`, `hacker_news`, `cisa_security`, or `spaceflight` (also `--source` CLI flag). |
 
 ## Meta Credentials & Publishing
 
