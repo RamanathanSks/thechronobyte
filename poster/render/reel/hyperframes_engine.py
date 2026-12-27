@@ -22,7 +22,7 @@ from typing import Any
 from PIL import Image, ImageOps
 
 from poster.render.browser import find_chromium_binary
-from poster.render.reel.audio import SAMPLE_RATE, find_ffmpeg_binary
+from poster.render.reel.audio import SAMPLE_RATE, find_ffmpeg_binary, verify_mp4_audio_stream
 from poster.render.reel.hyperframes_builder import (
     build_hyperframes_project,
     find_hyperframes_studio_dir,
@@ -272,6 +272,8 @@ def render_hyperframes_reel(
     mux_res = subprocess.run(mux_cmd, capture_output=True, text=True, timeout=180)
     if mux_res.returncode != 0 or not output_mp4.is_file():
         raise RuntimeError(f"FFmpeg mux after HyperFrames failed (rc={mux_res.returncode}): {mux_res.stderr[-500:]}")
+    if not verify_mp4_audio_stream(ffmpeg_bin, output_mp4):
+        raise RuntimeError("FFmpeg mux produced an MP4 without an audio stream.")
 
     # 4) Extract crisp 1080x1920 JPEG cover thumbnail at Beat 1 visual peak.
     cover_output_jpg.parent.mkdir(parents=True, exist_ok=True)

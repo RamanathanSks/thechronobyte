@@ -432,7 +432,7 @@ def render_news_reel(
     template = str(script.get("template") or "studio_glass").strip().lower()
     if template not in REEL_TEMPLATES:
         template = "studio_glass"
-    beats = list(script["beats"])[:8]
+    beats = list(script["beats"])[:10]
 
     # Build synthetic storyboard so populate_unique_slide_images guarantees strictly unique visuals across all beats.
     inner_beats = beats[1:-1] if len(beats) > 2 else []
