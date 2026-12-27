@@ -32,6 +32,14 @@ EDGE_VOICES = {
     "hype_gaming": "en-US-BrianNeural",
 }
 
+# Standard non-multilingual Edge neural voices used automatically when a primary voice flakes.
+EDGE_FALLBACK_VOICES = {
+    "energetic_male": "en-US-GuyNeural",
+    "crisp_female": "en-US-JennyNeural",
+    "british_tech": "en-GB-SoniaNeural",
+    "hype_gaming": "en-US-ChristopherNeural",
+}
+
 
 GEMINI_VOICES = {
     "energetic_male": "Puck",
@@ -65,6 +73,52 @@ def _wav_duration(path: Path) -> float:
         frames = wf.getnframes()
         rate = wf.getframerate() or SAMPLE_RATE
         return frames / float(rate)
+
+
+def _wav_peak_amplitude(path: Path) -> float:
+    """Return normalized peak sample amplitude (0.0-1.0) of a 16-bit PCM WAV file."""
+    if not path.is_file() or path.stat().st_size <= 44:
+        return 0.0
+    try:
+        with wave.open(str(path), "rb") as wf:
+            if wf.getsampwidth() != 2:
+                return 1.0  # Non-16-bit PCM: skip silence check rather than false-failing.
+            n_frames = wf.getnframes()
+            if n_frames <= 0:
+                return 0.0
+            # Sample up to ~200k frames strided across the file so check is instantaneous (<5ms).
+            raw = wf.readframes(n_frames)
+        samples = array("h")
+        samples.frombytes(raw)
+        if not samples:
+            return 0.0
+        step = max(1, len(samples) // 120_000)
+        peak = max(abs(samples[i]) for i in range(0, len(samples), step))
+        return peak / 32768.0
+    except Exception:
+        return 0.0
+
+
+def _wav_has_audible_signal(path: Path, min_peak: float = 0.008) -> bool:
+    """Verify a synthesized WAV file actually contains audible audio (not empty or pure silence)."""
+    return _wav_peak_amplitude(path) >= min_peak
+
+
+def verify_mp4_audio_stream(ffmpeg_bin: str, mp4_path: Path) -> bool:
+    """Verify the muxed MP4 file actually contains an audio track."""
+    if not mp4_path.is_file() or mp4_path.stat().st_size == 0:
+        return False
+    try:
+        res = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-i", str(mp4_path)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        info = (res.stderr or "") + (res.stdout or "")
+        return bool(re.search(r"Stream\s+#\d+:\d+.*Audio:", info))
+    except Exception:
+        return False
 
 
 def _write_stereo_wav(path: Path, left: list[float], right: list[float], rate: int = SAMPLE_RATE) -> Path:
@@ -118,25 +172,39 @@ def resolve_voice_rate() -> str:
     return f"{sign or '+'}{int(digits)}%"
 
 
-def _synthesize_edge_tts(text: str, voice_vibe: str, out_mp3: Path, rate_str: str = DEFAULT_VOICE_RATE) -> list[dict[str, Any]]:
+def _synthesize_edge_tts(
+    text: str,
+    voice_vibe: str,
+    out_mp3: Path,
+    rate_str: str = DEFAULT_VOICE_RATE,
+    *,
+    voice_override: str | None = None,
+    boundary: str = "WordBoundary",
+) -> list[dict[str, Any]]:
     import edge_tts
 
-    voice = EDGE_VOICES.get(voice_vibe, EDGE_VOICES["energetic_male"])
+    voice = voice_override or EDGE_VOICES.get(voice_vibe, EDGE_VOICES["energetic_male"])
 
     async def _run() -> list[dict[str, Any]]:
-        comm = edge_tts.Communicate(text, voice, rate=rate_str, boundary="WordBoundary")
+        comm = edge_tts.Communicate(text, voice, rate=rate_str, boundary=boundary)
         words: list[dict[str, Any]] = []
+        audio_bytes = 0
         with out_mp3.open("wb") as fh:
             async for chunk in comm.stream():
                 ctype = chunk.get("type")
                 if ctype == "audio":
-                    fh.write(chunk["data"])
+                    data = chunk.get("data") or b""
+                    if data:
+                        fh.write(data)
+                        audio_bytes += len(data)
                 elif ctype == "WordBoundary":
                     start_s = float(chunk["offset"]) / 1e7
                     dur_s = max(0.05, float(chunk["duration"]) / 1e7)
                     w_txt = str(chunk.get("text") or "").strip()
                     if w_txt:
                         words.append({"start": round(start_s, 3), "end": round(start_s + dur_s, 3), "word": w_txt})
+        if audio_bytes < 512:
+            raise RuntimeError(f"Edge TTS returned empty/tiny audio ({audio_bytes} bytes) for voice={voice}")
         return words
 
     return asyncio.run(_run())
@@ -157,7 +225,7 @@ def _synthesize_gemini_tts(text: str, voice_vibe: str, api_key: str, out_wav: Pa
                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
             },
         },
-        timeout=(10, 40),
+        timeout=(10, 45),
     )
     resp.raise_for_status()
     candidates = resp.json().get("candidates") or []
@@ -167,6 +235,8 @@ def _synthesize_gemini_tts(text: str, voice_vibe: str, api_key: str, out_wav: Pa
         b64_data = inline.get("data") if isinstance(inline, dict) else None
         if isinstance(b64_data, str) and b64_data:
             pcm = base64.b64decode(b64_data)
+            if len(pcm) < 2048:
+                raise ValueError(f"Gemini TTS returned tiny PCM payload ({len(pcm)} bytes).")
             with wave.open(str(out_wav), "wb") as wf:
                 wf.setnchannels(1)
                 wf.setsampwidth(2)
@@ -201,7 +271,7 @@ def _compute_beat_windows(
     word_timings: list[dict[str, Any]],
     total_duration: float,
 ) -> list[tuple[float, float]]:
-    """Align the 5 visual scene cuts precisely onto the spoken beat boundaries."""
+    """Align the visual scene cuts precisely onto the spoken beat boundaries."""
     n_beats = max(1, len(beats))
     beat_word_counts = [max(1, len(re.findall(r"[A-Za-z0-9']+", str(b.get("spoken") or "")))) for b in beats]
     total_expected = sum(beat_word_counts) or 1
@@ -235,6 +305,87 @@ def _compute_beat_windows(
     return [(boundaries[i], boundaries[i + 1]) for i in range(n_beats)]
 
 
+def _try_edge_tts_with_retries(
+    full_text: str,
+    voice_vibe: str,
+    work_dir: Path,
+    ffmpeg_bin: str,
+    voice_wav: Path,
+) -> tuple[float, list[dict[str, Any]], str] | None:
+    """Attempt Edge TTS with 3 resilient fallbacks (WordBoundary -> SentenceBoundary -> standard neural voice)."""
+    primary_voice = EDGE_VOICES.get(voice_vibe, EDGE_VOICES["energetic_male"])
+    backup_voice = EDGE_FALLBACK_VOICES.get(voice_vibe, "en-US-GuyNeural")
+    rate_str = resolve_voice_rate()
+    attempts = (
+        (primary_voice, "WordBoundary", 0.0),
+        (primary_voice, "SentenceBoundary", 0.8),
+        (backup_voice, "SentenceBoundary", 1.8),
+    )
+    for idx, (voice_name, boundary, delay_s) in enumerate(attempts, start=1):
+        if delay_s > 0:
+            time.sleep(delay_s)
+        raw_mp3 = work_dir / f"voice_edge_{idx}.mp3"
+        try:
+            words = _synthesize_edge_tts(
+                full_text,
+                voice_vibe,
+                raw_mp3,
+                rate_str=rate_str,
+                voice_override=voice_name,
+                boundary=boundary,
+            )
+            dur = _convert_to_wav48(ffmpeg_bin, raw_mp3, voice_wav)
+            if dur < 1.0 or not _wav_has_audible_signal(voice_wav):
+                raise RuntimeError(f"Converted Edge WAV is silent or too short (dur={dur:.2f}s)")
+            if not words:
+                words = _estimate_word_timings(full_text, dur)
+            return dur, words, f"edge-tts:{voice_name}"
+        except Exception as error:
+            if voice_wav.is_file():
+                voice_wav.unlink(missing_ok=True)
+            LOGGER.warning(
+                "[Reel Audio] edge-tts attempt %d/3 failed (voice=%s, boundary=%s, %s: %s).",
+                idx,
+                voice_name,
+                boundary,
+                type(error).__name__,
+                str(error)[:140],
+            )
+    return None
+
+
+def _try_gemini_tts_with_retries(
+    full_text: str,
+    voice_vibe: str,
+    gemini_key: str,
+    work_dir: Path,
+    ffmpeg_bin: str,
+    voice_wav: Path,
+) -> tuple[float, list[dict[str, Any]], str] | None:
+    """Attempt Gemini neural TTS with 2 tries and audible-signal verification."""
+    for attempt in range(1, 3):
+        if attempt > 1:
+            time.sleep(1.5)
+        raw_gem = work_dir / f"voice_gemini_{attempt}.wav"
+        try:
+            raw_dur = _synthesize_gemini_tts(full_text, voice_vibe, gemini_key, raw_gem)
+            dur = _convert_to_wav48(ffmpeg_bin, raw_gem, voice_wav)
+            if dur < 1.0 or not _wav_has_audible_signal(voice_wav):
+                raise RuntimeError(f"Converted Gemini WAV is silent or too short (dur={dur:.2f}s)")
+            words = _estimate_word_timings(full_text, raw_dur)
+            return dur, words, f"gemini-tts:{GEMINI_VOICES.get(voice_vibe, 'Puck')}"
+        except Exception as error:
+            if voice_wav.is_file():
+                voice_wav.unlink(missing_ok=True)
+            LOGGER.warning(
+                "[Reel Audio] Gemini TTS attempt %d/2 failed (%s: %s).",
+                attempt,
+                type(error).__name__,
+                str(error)[:140],
+            )
+    return None
+
+
 def synthesize_voiceover_and_timings(
     reel_script: dict[str, Any],
     work_dir: Path,
@@ -242,7 +393,7 @@ def synthesize_voiceover_and_timings(
     *,
     allow_network: bool = True,
 ) -> dict[str, Any]:
-    """Synthesize energetic neural voiceover and return WAV path, exact word timings, and beat cuts."""
+    """Synthesize neural voiceover with retry + automatic Edge <-> Gemini cross-fallback."""
     beats = reel_script.get("beats") or []
     full_text = " ".join(str(b.get("spoken") or "").strip() for b in beats if str(b.get("spoken") or "").strip())
     voice_vibe = str(reel_script.get("voice_vibe") or "energetic_male")
@@ -257,37 +408,31 @@ def synthesize_voiceover_and_timings(
         pref = os.getenv("REEL_VOICE_PROVIDER", "edge").strip().lower()
         gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
 
-        if pref == "gemini" and gemini_key:
-            try:
-                raw_gem = work_dir / "voice_gemini.wav"
-                raw_dur = _synthesize_gemini_tts(full_text, voice_vibe, gemini_key, raw_gem)
-                duration = _convert_to_wav48(ffmpeg_bin, raw_gem, voice_wav)
-                word_timings = _estimate_word_timings(full_text, raw_dur)
-                provider_used = f"gemini-tts:{GEMINI_VOICES.get(voice_vibe, 'Puck')}"
-            except Exception as error:
-                LOGGER.warning("[Reel Audio] Gemini TTS skipped (%s); falling back to edge-tts.", type(error).__name__)
+        provider_order = ["gemini", "edge"] if (pref == "gemini" and gemini_key) else ["edge", "gemini"]
+        for prov in provider_order:
+            if prov == "gemini":
+                if not gemini_key:
+                    continue
+                res = _try_gemini_tts_with_retries(full_text, voice_vibe, gemini_key, work_dir, ffmpeg_bin, voice_wav)
+            else:
+                res = _try_edge_tts_with_retries(full_text, voice_vibe, work_dir, ffmpeg_bin, voice_wav)
+            if res is not None:
+                duration, word_timings, provider_used = res
+                break
 
         if provider_used == "offline_silent":
-            try:
-                raw_mp3 = work_dir / "voice_edge.mp3"
-                word_timings = _synthesize_edge_tts(full_text, voice_vibe, raw_mp3, rate_str=resolve_voice_rate())
-                duration = _convert_to_wav48(ffmpeg_bin, raw_mp3, voice_wav)
-                if not word_timings:
-                    word_timings = _estimate_word_timings(full_text, duration)
-                provider_used = f"edge-tts:{EDGE_VOICES.get(voice_vibe, 'Andrew')}"
-            except Exception as error:
-                LOGGER.warning("[Reel Audio] edge-tts unavailable (%s); falling back to timed silent bed.", type(error).__name__)
+            LOGGER.warning("[Reel Audio] All neural TTS providers failed; falling back to timed silent bed.")
 
     if not voice_wav.is_file():
         # Offline/test fallback: normal conversational pacing (~2.55 words/sec) + deterministic word timings.
         w_cnt = len(full_text.split()) if full_text else 36
-        duration = round(max(14.5, min(52.0, w_cnt / 2.55)), 2)
+        duration = round(max(14.5, min(82.0, w_cnt / 2.55)), 2)
         n_samples = int(duration * SAMPLE_RATE)
         _write_stereo_wav(voice_wav, [0.0] * n_samples, [0.0] * n_samples)
         word_timings = _estimate_word_timings(full_text or "Tech update preview", duration - 0.6)
 
-    # Add a calm 0.90s breath at the end so the interactive closer settles cleanly before looping.
-    final_duration = round(max(12.0, min(58.0, duration + 0.90)), 3)
+    # Add a calm 0.90s breath at the end so the interactive closer settles cleanly (up to 88s for 6-9 beat Reels).
+    final_duration = round(max(12.0, min(88.0, duration + 0.90)), 3)
     beat_windows = _compute_beat_windows(beats, word_timings, final_duration)
 
     LOGGER.info(
@@ -573,4 +718,6 @@ def master_reel_audio(
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
     if res.returncode != 0 or not out_wav.is_file():
         raise RuntimeError(f"FFmpeg audio master failed: {res.stderr[:250]}")
+    if not _wav_has_audible_signal(out_wav, min_peak=0.002):
+        raise RuntimeError("FFmpeg audio master produced an empty or completely silent WAV.")
     return out_wav
