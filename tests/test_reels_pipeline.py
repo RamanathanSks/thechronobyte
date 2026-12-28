@@ -686,6 +686,7 @@ class ReelsPipelineTests(unittest.TestCase):
                 patch.object(hyperframes_engine, "find_chromium_binary", return_value="/usr/bin/chrome"),
                 patch.object(hyperframes_engine, "find_ffprobe_binary", return_value=str(ffprobe_stub)),
                 patch.object(hyperframes_engine.subprocess, "run", side_effect=fake_run),
+                patch.object(hyperframes_engine, "verify_mp4_audio_stream", return_value=True),
             ):
                 meta_out = hyperframes_engine.render_hyperframes_reel(
                     topic,
@@ -778,7 +779,7 @@ class ReelsPipelineTests(unittest.TestCase):
             voice_wav = work_dir / "voice_48k.wav"
 
             def _fake_convert(_ffmpeg, _src, dst):
-                dst.write_bytes(b"RIFF")
+                reel_audio._write_stereo_wav(dst, [0.25] * 480, [0.25] * 480)
                 return 39.5
 
             with (
