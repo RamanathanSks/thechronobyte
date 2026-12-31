@@ -43,6 +43,28 @@ _HIGH_INTEREST_HOOK_RE = re.compile(
     re.I,
 )
 
+# 2026 viral shareability signals: mass-consumer topics & debate/curiosity triggers people DM to friends.
+_MASS_APPEAL_BRAND_RE = re.compile(
+    r"\b(?:chatgpt|openai|claude|gemini|deepseek|llama|iphone|ios|android|pixel|samsung|galaxy|"
+    r"apple|nvidia|rtx|gta|playstation|ps5|ps6|xbox|nintendo|switch\s*2|steam|netflix|youtube|"
+    r"instagram|tiktok|whatsapp|spacex|starship|nasa|tesla|humanoid|robot|meta|microsoft|google)\b",
+    re.I,
+)
+
+_VIRAL_TENSION_RE = re.compile(
+    r"\b(?:vs\.?|versus|beats?|replaces?|kills?|dethrones?|free\s+(?:tool|model|app|update|ai|alternative)|"
+    r"ban(?:s|ned)?|shut(?:s|ting)?\s+down|warns?|exposed|secret|hidden|surpris(?:e|ing)|"
+    r"price\s+(?:drop|cut|hike)|cheaper\s+than|faster\s+than|first\s+ever|quietly|controversy|backlash)\b",
+    re.I,
+)
+
+_DRY_B2B_RE = re.compile(
+    r"\b(?:quarterly\s+earnings|q[1-4]\s+results|board\s+of\s+directors|appoints?\s+(?:new\s+)?(?:cfo|coo|vp)|"
+    r"enterprise\s+compliance|b2b\s+saas|series\s+[a-d]\s+funding|strategic\s+partnership\s+for\s+enterprise|"
+    r"annual\s+shareholder|fiscal\s+year|sec\s+filing)\b",
+    re.I,
+)
+
 _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
     "gaming": ("game", "gaming", "xbox", "playstation", "ps5", "nintendo", "steam", "gta", "ign", "vgc"),
     "mobile": ("iphone", "galaxy", "pixel", "android", "ios", "smartphone", "mobile"),
@@ -429,7 +451,31 @@ def score_story_candidate(
             reasons.append(f"fresh_cat:{cat_bucket}")
     variety_pts = max(-20.0, min(10.0, round(variety_pts, 2)))
 
-    total = max(0.0, min(100.0, round(trend_pts + consensus_pts + velocity_pts + freshness_pts + variety_pts, 2)))
+    # 6. Viral Shareability & DM-Forward Potential (-5 to +10 pts)
+    shareability_pts = 0.0
+    title_raw = str(candidate.get("text") or "")
+    if _MASS_APPEAL_BRAND_RE.search(title_raw):
+        shareability_pts += 4.0
+        reasons.append("mass_appeal_topic")
+    tension_hits = len(_VIRAL_TENSION_RE.findall(title_raw))
+    if tension_hits:
+        shareability_pts += min(6.0, tension_hits * 3.5)
+        reasons.append("viral_tension_hook")
+    elif re.search(r"[\$€£₹]\d|\b\d+(?:\.\d+)?\s*(?:%|x|×|billion|million|trillion)\b", title_raw, re.I):
+        shareability_pts += 2.5
+        reasons.append("jaw_drop_stat")
+    if _DRY_B2B_RE.search(title_raw) and trend_pts < 8.0:
+        shareability_pts -= 5.0
+        reasons.append("dry_b2b_dampened")
+    shareability_pts = max(-5.0, min(10.0, round(shareability_pts, 2)))
+
+    total = max(
+        0.0,
+        min(
+            100.0,
+            round(trend_pts + consensus_pts + velocity_pts + freshness_pts + variety_pts + shareability_pts, 2),
+        ),
+    )
     return {
         "score": total,
         "trend_pts": trend_pts,
@@ -437,6 +483,7 @@ def score_story_candidate(
         "velocity_pts": velocity_pts,
         "freshness_pts": freshness_pts,
         "variety_pts": variety_pts,
+        "shareability_pts": shareability_pts,
         "category_bucket": cat_bucket,
         "reasons": reasons[:6],
     }

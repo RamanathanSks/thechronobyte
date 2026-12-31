@@ -28,22 +28,22 @@ IG_BODY_TARGET_LENGTH = 1900  # Rich multi-paragraph mobile caption before CTA +
 
 
 IG_HOOK_TEMPLATES = (
-    "{emoji} {source} ({date_label}) — quick breakdown ↓",
-    "🔥 Just in from {source} ({date_label}) ↓",
-    "⚡ Inside the {source} update ({date_label}) — swipe ↓",
+    "{emoji} Wait until you see what {source} just revealed ({date_label}) — swipe ↓",
+    "🔥 Everyone missed this detail in {source}'s update ({date_label}) — swipe ↓",
+    "⚡ This {topic_tag} update from {source} changes the math ({date_label}) — swipe ↓",
 )
 
 
 IG_RUMOR_HOOK_TEMPLATES = (
-    "👀 RUMOR ALERT (Unconfirmed) · via {source} ({date_label}) ↓",
-    "⚠️ UNCONFIRMED LEAK / RUMOR · via {source} ({date_label}) ↓",
+    "👀 RUMOR ALERT (Unconfirmed) · via {source} ({date_label}) — swipe ↓",
+    "⚠️ UNCONFIRMED LEAK / RUMOR · via {source} ({date_label}) — swipe ↓",
 )
 
 
 IG_THREAD_CTAS = (
-    "Full story via link in bio · @thechronobyte",
-    "Source link in bio · @thechronobyte",
-    "Read more via link in bio · @thechronobyte",
+    "✈️ Send to a friend · 🔖 Save for later · Full story via link in bio · @thechronobyte",
+    "✈️ Share with someone who needs this · Source link in bio · @thechronobyte",
+    "🔖 Save this breakdown · Read more via link in bio · @thechronobyte",
 )
 
 
@@ -127,8 +127,8 @@ def _to_hashtag(term: str) -> str | None:
     return f"#{joined}"
 
 
-def _pick_instagram_hashtags(topic: dict, max_tags: int = 9) -> str:
-    """Build dynamic trending + story-entity + niche Instagram hashtags ending with #TheChronoByte."""
+def _pick_instagram_hashtags(topic: dict, max_tags: int = 6) -> str:
+    """Build tight, 2026-SEO-aligned trending + entity + niche Instagram hashtags ending with #TheChronoByte."""
     brand_tag = "#TheChronoByte"
     base_topic = pick_topic_tag(topic)
     topic_tag = topic.get("topic_tag") or base_topic
@@ -289,11 +289,11 @@ def generate_instagram_caption(topic: dict) -> str:
     )
     source_material = story_source_material(topic, max_context_chars=3000)
     system_prompt = (
-        "Write an engaging, informative Instagram feed caption to accompany a multi-card "
-        "news carousel about this tech story. Line 1 MUST be a punchy, scroll-stopping hook "
-        "under 110 characters before the '...more' fold. Follow with 3-4 short, clear paragraphs "
-        "covering concrete facts, metrics, and implications from the details, invite readers to "
-        "swipe through the cards, and end with 1 thoughtful question to spark comments. "
+        "Write a high-retention, 2026-SEO-optimized Instagram caption for a viral multi-card tech carousel. "
+        "Line 1 MUST be a scroll-stopping curiosity/tension hook under 95 characters containing natural searchable "
+        "keywords before the '...more' fold. Follow with 2-3 punchy, human-sounding paragraphs covering concrete "
+        "facts, numbers, and why it matters to everyday users, then end with 1 crisp debate question + natural "
+        "DM-share nudge ('Send this to a friend who...'). "
         "No URLs, no domain names, no hashtags, no @mentions, no Markdown (**bold** or bullet *). "
         f"Stay under {body_budget} characters total."
     )

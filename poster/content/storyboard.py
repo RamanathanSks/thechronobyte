@@ -31,6 +31,8 @@ VIRAL_STYLES = (
     "cinema_spotlight",   # Dramatic movie/game-drop poster w/ atmospheric lighting & widescreen photo crops
     "swiss_brutalist",    # Crisp high-contrast bone/obsidian Swiss poster + stark oversized display type
     "social_breaking",    # Clean modern breaking-news social card w/ vibrant photo & punchy inline pop
+    "liquid_glass_2026",  # 2026 Apple Liquid Glass translucent frosted card over vivid photo + specular glow
+    "zine_collage",       # 2026 tactile warm-paper zine collage w/ raw highlighter tape & oversized type
 )
 
 
@@ -149,19 +151,19 @@ def _pick_style_for_story(topic: dict, seed: int, has_photo: bool) -> str:
     is_rumor = bool(topic.get("is_rumor"))
 
     if is_rumor:
-        pool = ("pubity_flash", "complex_highlight", "social_breaking", "swiss_brutalist")
+        pool = ("pubity_flash", "zine_collage", "complex_highlight", "social_breaking", "swiss_brutalist")
     elif any(k in combined for k in ("xbox", "playstation", "ps5", "ps6", "nintendo", "ign", "eurogamer", "pc gamer", "polygon", "gta", "game")):
-        pool = ("cinema_spotlight", "pubity_flash", "complex_highlight", "verge_magazine")
+        pool = ("cinema_spotlight", "pubity_flash", "complex_highlight", "liquid_glass_2026", "verge_magazine")
     elif any(k in combined for k in ("gpu", "cpu", "rtx", "ryzen", "snapdragon", "chip", "iphone", "galaxy", "pixel", "blackwell", "nvidia", "amd", "apple")):
-        pool = ("pubity_flash", "cyber_bento", "complex_highlight", "swiss_brutalist", "social_breaking")
+        pool = ("liquid_glass_2026", "pubity_flash", "cyber_bento", "complex_highlight", "swiss_brutalist", "social_breaking")
     elif any(k in combined for k in ("space", "nasa", "rocket", "starship", "artemis")):
-        pool = ("cinema_spotlight", "pubity_flash", "verge_magazine")
+        pool = ("cinema_spotlight", "liquid_glass_2026", "pubity_flash", "verge_magazine")
     else:
         pool = VIRAL_STYLES
 
     if not has_photo:
-        # Without a source photo, bold typographic/bento styles shine best.
-        photo_light = tuple(s for s in pool if s in {"cyber_bento", "swiss_brutalist", "complex_highlight", "verge_magazine"})
+        # Without a source photo, bold typographic/bento/zine styles shine best.
+        photo_light = tuple(s for s in pool if s in {"cyber_bento", "swiss_brutalist", "zine_collage", "complex_highlight", "verge_magazine"})
         if photo_light:
             pool = photo_light
 
@@ -598,39 +600,42 @@ def _build_director_prompts(topic: dict, source_images_count: int, suggested_sty
     recommended_inner = max(2, min(8, (len(facts) + 1) // 2))
 
     system_prompt = (
-        "You are the Creative Director & Social Editor for @thechronobyte, a top viral 2026 Instagram & Threads "
-        "page covering tech, gaming, mobile, AI, film, careers, and space (visual peers: Pubity, Complex, Hypebeast, "
-        "The Verge, Highsnobiety, MKBHD).\n\n"
-        "YOUR GOAL: Make EVERY single post crystal-clear, thorough, genuinely fresh, human-written, and visually varied — "
-        "NEVER omit important details or leave the reader confused! Explain WHAT happened, HOW it works, WHY it matters, "
-        "key numbers/specs, and any catch or rollout timeline.\n\n"
-        "STRICT RULES:\n"
+        "You are the Creative Director & Viral Growth Editor for @thechronobyte, a top 2026 Instagram & Threads "
+        "page engineered to hit 100K+ views covering tech, gaming, mobile, AI, film, careers, and space.\n\n"
+        "YOUR GOAL: Turn verified news into a **save-worthy, DM-forwardable 2026 carousel + human Threads post** — "
+        "NEVER a dry RSS summary! Explain WHAT happened, HOW it works, WHY it matters to everyday people, real numbers, "
+        "and the honest catch clearly.\n\n"
+        "STRICT 2026 VIRAL RULES:\n"
         "1. GROUNDING: Only use facts, numbers, dates, and claims from the supplied article. NEVER invent specs, "
         "prices, or benchmarks. Convert any first-person PR ('we announced', 'our team') to sharp third-person.\n"
         "2. RUMORS: If IS_RUMOR is true, clearly frame it as an unconfirmed rumor/leak in cover kicker, caption, and Threads.\n"
         "3. ANTI-TEMPLATE BAN: NEVER write 'KEY TAKEAWAYS', 'KEY TAKEAWAY', 'INSIDE THE RELEASE', 'OFFICIAL SOURCE', "
         "'YOUR TAKE?', 'Swipe through the cards for the full visual breakdown', 'Tap link in bio for the verified release', "
         "'In conclusion', 'delve into', or 'game-changing'.\n"
-        "4. VISUAL PUNCH: Cover headline MUST be 6-12 words with ==1 to 3 power words== wrapped in double-equals for "
-        "vibrant accent highlighting (e.g. 'Apple Reportedly Testing ==Variable Aperture== Camera for iPhone 18 Pro').\n"
-        "5. DYNAMIC SLIDE COUNT & FULL CLARITY (DO NOT COMPROMISE ON CONTENT): Dynamically return **2 to 8 inner slides** "
-        "(4 to 10 total slides including cover + closer) based on how much information the story has! If a story is a "
-        "quick brief, 2-3 inner slides are plenty. If a story has rich technical details, benchmarks, architecture, "
-        "multiple features, or rollout caveats, ADD MORE SLIDES (4-8 inner slides) so every point is clearly explained "
-        "with breathing room (20-45 clear words per slide, complete sentences — never vague one-liners!). Mix layout types "
-        "('photo_caption', 'big_stat', 'bento_facts', 'bold_statement', 'versus_split'). Use 'big_stat' ONLY if a real "
-        "number/price/metric appears in the article. Use 'photo_caption' when extra photos exist.\n"
-        "6. HUMAN VOICE: Write a genuinely clear, informative Instagram caption (3-4 short paragraphs or crisp bullets "
-        "explaining the full story + why it matters) and punchy Threads posts. "
-        "NO URLs, NO domain names, NO hashtags (#), NO @mentions, NO Markdown (**bold**) in any text field.\n"
+        "4. DOUBLE-HOOK CAROUSEL ARCHITECTURE (Slide 1 + Slide 2 Re-Serve Mechanic):\n"
+        "   - Slide 1 Cover headline MUST be a scroll-stopping 6-11 word curiosity/tension hook (NOT a boring press-release title!) "
+        "with ==1 to 3 power words== wrapped in double-equals for accent pop.\n"
+        "   - Slide 2 (slides[0]) MUST ALSO work as a standalone scroll-stopping hook (Instagram re-serves Slide 2 in the feed "
+        "to anyone who scrolled past Slide 1!). Make slides[0] lead with the wildest fact, contrast, or 'nobody noticed' twist.\n"
+        "5. DYNAMIC SLIDE COUNT & SAVE-WORTHY CLARITY: Dynamically return **2 to 8 inner slides** (4 to 10 total slides) "
+        "so every important point is clearly explained (20-45 clear words per slide, complete sentences — zero vague one-liners!). "
+        "Mix layout types ('photo_caption', 'big_stat', 'bento_facts', 'bold_statement', 'versus_split'). Use 'big_stat' ONLY "
+        "when a real number/price/metric appears in the article. Include a 'versus_split' (Hype vs Catch / Before vs After) "
+        "or 'bento_facts' cheat-sheet slide whenever possible so viewers hit SAVE and DM it to friends!\n"
+        "6. 2026 INSTAGRAM SEO CAPTION & HIGH-VELOCITY THREADS VOICE:\n"
+        "   - ig_caption: Line 1 scroll-stopping hook with natural searchable keywords under 88 chars, 2-3 punchy human paragraphs, "
+        "and a natural DM-share + debate closer ('Send this to...').\n"
+        "   - threads_posts: NEVER sound like a news bot ('Fresh from TechCrunch:'). Open with a sharp human take, counter-intuitive "
+        "angle, or jaw-dropping stat + crisp scannable lines + an effortless 1-line debate question to spark replies in the first 30 mins.\n"
+        "   - NO URLs, NO domain names, NO hashtags (#), NO @mentions, NO Markdown (**bold**) in any text field.\n"
         "7. UNIQUE PER-SLIDE VISUALS: NEVER repeat the same visual scene across slides! Write a distinct, concrete, "
         "100% story-relatable 'image_prompt' for 'cover', EVERY slide in 'slides', and 'closer'. Each prompt must depict "
         "a DIFFERENT subject/camera angle directly tied to that slide's specific point and end with "
         "'photorealistic editorial photography, zero text, no words, no watermark'.\n\n"
         "Return ONLY valid JSON matching this exact schema:\n"
         "{\n"
-        '  "style": "one of: pubity_flash, complex_highlight, verge_magazine, cyber_bento, cinema_spotlight, swiss_brutalist, social_breaking",\n'
-        '  "cover": {"kicker": "1-3 uppercase words", "headline": "6-12 words with ==highlight==", "subline": "optional 0-16 words", "image_prompt": "distinct photorealistic hero scene, zero text"},\n'
+        '  "style": "one of: pubity_flash, complex_highlight, verge_magazine, cyber_bento, cinema_spotlight, swiss_brutalist, social_breaking, liquid_glass_2026, zine_collage",\n'
+        '  "cover": {"kicker": "1-3 uppercase words", "headline": "6-11 scroll-stopping words with ==highlight==", "subline": "optional 0-16 words", "image_prompt": "distinct photorealistic hero scene, zero text"},\n'
         '  "slides": [\n'
         '    {"layout": "photo_caption|big_stat|bento_facts|bold_statement|versus_split", "kicker": "2-4 fresh uppercase words", '
         '"headline": "5-12 words with optional ==highlight==", "body": "1-3 crystal-clear sentences explaining this point completely (max 245 chars)", '
@@ -639,9 +644,9 @@ def _build_director_prompts(topic: dict, source_images_count: int, suggested_sty
         '"left_label": "only for versus_split", "left_text": "...", "right_label": "...", "right_text": "...", '
         '"image_prompt": "distinct photorealistic visual specifically matching THIS slide, different angle from other slides, zero text"}\n'
         "  ],\n"
-        '  "closer": {"eyebrow": "2-3 natural words e.g. BE HONEST or COP OR DROP?", "question": "fun specific debate question under 110 chars", "subtext": "short 3-7 word credit e.g. via MacRumors", "image_prompt": "distinct atmospheric closer photo matching the debate topic, zero text"},\n'
-        '  "ig_caption": "Clear, complete conversational IG caption (Line 1 hook under 95 chars, 3-4 informative paragraphs explaining the full story & why it matters, ends with natural question, NO URLs/hashtags/@mentions)",\n'
-        '  "threads_posts": ["Part 1 punchy conversational Threads post under 470 chars w/ 1-2 emojis", "Optional Part 2 under 470 chars ending w/ a question"]\n'
+        '  "closer": {"eyebrow": "2-3 natural words e.g. BE HONEST or PICK A SIDE", "question": "fun specific debate question under 110 chars", "subtext": "short 3-7 word credit e.g. via MacRumors", "image_prompt": "distinct atmospheric closer photo matching the debate topic, zero text"},\n'
+        '  "ig_caption": "2026 Instagram-SEO caption (Line 1 hook under 88 chars, 2-3 punchy paragraphs explaining the full story & why it matters, natural DM-share + question closer, NO URLs/hashtags/@mentions)",\n'
+        '  "threads_posts": ["Part 1 sharp human Threads post (NO bot header, scroll-stopping opener + key fact, under 470 chars)", "Optional Part 2 under 470 chars ending w/ an easy-to-reply debate question"]\n'
         "}"
     )
 

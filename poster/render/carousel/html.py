@@ -146,13 +146,15 @@ def _render_cover_html(
     raw_hl = str(cover.get("headline") or "").strip()
     subline = html.escape(str(cover.get("subline") or "").strip())
     h_size = _headline_font_px(raw_hl, style)
-    is_light = style == "swiss_brutalist"
+    is_light = style in {"swiss_brutalist", "zine_collage"}
 
     hl_class = {
         "pubity_flash": "hl-glow",
         "complex_highlight": "hl-marker",
         "verge_magazine": "hl-serif",
         "swiss_brutalist": "hl-swiss",
+        "liquid_glass_2026": "hl-glow",
+        "zine_collage": "hl-zine",
     }.get(style, "hl")
     headline_html = format_highlighted_text(raw_hl, highlight_class=hl_class)
 
@@ -257,6 +259,35 @@ def _render_cover_html(
             f"    {sub_html}"
             f"  </div>"
             f'  <div class="photo-slab">{photo_html}</div>'
+            f"  {bottom_mark}"
+            f"</div>"
+        )
+
+    if style == "liquid_glass_2026":
+        return (
+            f'<div class="slide grain cover-liquid">'
+            f'  <div class="bg-wrap">{photo_html}</div>'
+            f'  <div class="scrim"></div>'
+            f"  {top_chrome}"
+            f'  <div class="liquid-glass-panel">'
+            f'    <div class="liquid-eyebrow">SWIPE FOR FULL BREAKDOWN</div>'
+            f'    <h1 style="font-size:{h_size}px;">{headline_html}</h1>'
+            f"    {sub_html}"
+            f"  </div>"
+            f"  {bottom_mark}"
+            f"</div>"
+        )
+
+    if style == "zine_collage":
+        return (
+            f'<div class="slide grain cover-zine">'
+            f'  <div class="zine-tape-strip"></div>'
+            f"  {top_chrome}"
+            f'  <div class="zine-frame">{photo_html}</div>'
+            f'  <div class="zine-copy">'
+            f'    <h1 style="font-size:{h_size}px;">{headline_html}</h1>'
+            f"    {sub_html}"
+            f"  </div>"
             f"  {bottom_mark}"
             f"</div>"
         )
@@ -593,7 +624,7 @@ def _render_closer_html(
     handle: str,
     closer_photo: tuple[str, float] | None,
 ) -> str:
-    is_light = style == "swiss_brutalist" and closer_photo is None
+    is_light = style in {"swiss_brutalist", "zine_collage"} and closer_photo is None
     light_cls = "inner-light" if is_light else ""
     eyebrow = html.escape(str(closer.get("eyebrow") or "BE HONEST").upper())
     question = html.escape(str(closer.get("question") or "Worth the hype or skipping this?"))
@@ -614,6 +645,7 @@ def _render_closer_html(
         f'  <div class="body-wrap">'
         f'    <div class="closer-eyebrow">{eyebrow}</div>'
         f'    <h2>{question}</h2>'
+        f'    <div class="closer-share-cta">🔖 SAVE FOR LATER  ·  ✈️ SEND TO A FRIEND</div>'
         f'    <div class="closer-handle">{html.escape(handle)}</div>'
         f'    {f"<div class=closer-sub>{subtext}</div>" if subtext else ""}'
         f"  </div>"

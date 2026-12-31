@@ -178,6 +178,12 @@ def render_captions_markup(phrases: list[dict[str, Any]], caption_mode: str) -> 
                     return f'<span class="cap-w cap-hud-hi" id="{w["id"]}">{esc}</span>'
                 if caption_mode == "bold_pill_bot":
                     return f'<span class="cap-w cap-pill-hi" id="{w["id"]}">{esc}</span>'
+                if caption_mode == "hormozi_pop":
+                    return f'<span class="cap-w cap-hormozi-hi" id="{w["id"]}">{esc}</span>'
+                if caption_mode == "liquid_glass_pill":
+                    return f'<span class="cap-w cap-liquid-hi" id="{w["id"]}">{esc}</span>'
+                if caption_mode == "zine_marker":
+                    return f'<span class="cap-w cap-zine-hi" id="{w["id"]}">{esc}</span>'
                 return f'<span class="cap-w cap-cinema-hi" id="{w["id"]}">{esc}</span>'
             cls = "cap-dim" if w["role"] == "dim" else "cap-bold"
             return f'<span class="cap-w {cls}" id="{w["id"]}">{esc}</span>'
@@ -210,9 +216,9 @@ KINETIC_CAPTIONS_CSS = """
     pointer-events: none;
   }
   .cap-mode-figma_motion_dark, .cap-mode-figma_motion_editorial { top: 192px; height: 210px; }
-  .cap-mode-figma_top, .cap-mode-hud_top { top: 210px; }
-  .cap-mode-paper_ink { top: 195px; }
-  .cap-mode-cinema_bot, .cap-mode-bold_pill_bot { top: 1355px; left: 56px; right: 112px; height: 190px; }
+  .cap-mode-figma_top, .cap-mode-hud_top, .cap-mode-liquid_glass_pill { top: 210px; }
+  .cap-mode-paper_ink, .cap-mode-zine_marker { top: 195px; }
+  .cap-mode-cinema_bot, .cap-mode-bold_pill_bot, .cap-mode-hormozi_pop { top: 1355px; left: 56px; right: 112px; height: 210px; }
 
   .cap-phrase {
     position: absolute; inset: 0;
@@ -335,5 +341,54 @@ KINETIC_CAPTIONS_CSS = """
     padding: 4px 18px 6px 18px;
     border-radius: 14px;
     box-shadow: 0 10px 28px rgba(var(--pop-rgb), 0.45);
+  }
+
+  /* Mode 6: 2026 Viral Hormozi/Creator Pop (oversized heavy stroke + vivid pop punch) */
+  .cap-mode-hormozi_pop .cap-w {
+    font-family: 'Anton', 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+    text-transform: uppercase; letter-spacing: 0.02em;
+    -webkit-text-stroke: 3px #05070c;
+    paint-order: stroke fill;
+  }
+  .cap-mode-hormozi_pop .cap-dim {
+    font-weight: 800; color: rgba(248, 250, 252, 0.88);
+    text-shadow: 0 8px 0 rgba(0,0,0,0.88), 0 14px 30px rgba(0,0,0,0.92);
+  }
+  .cap-mode-hormozi_pop .cap-bold {
+    font-weight: 900; color: #ffffff;
+    text-shadow: 0 8px 0 rgba(0,0,0,0.90), 0 14px 32px rgba(0,0,0,0.95);
+  }
+  .cap-hormozi-hi {
+    font-weight: 900; color: #fde047;
+    transform: scale(1.12) rotate(-1.5deg);
+    text-shadow: 0 8px 0 #05070c, 0 0 36px rgba(var(--pop-rgb), 0.82);
+  }
+
+  /* Mode 7: 2026 Apple Liquid Glass Translucent Caption Pill */
+  .cap-mode-liquid_glass_pill .cap-line {
+    padding: 12px 28px; border-radius: 999px;
+    background: rgba(14, 18, 30, 0.56);
+    backdrop-filter: blur(26px) saturate(160%);
+    -webkit-backdrop-filter: blur(26px) saturate(160%);
+    border: 1.5px solid rgba(255, 255, 255, 0.24);
+    box-shadow: 0 18px 44px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.30);
+  }
+  .cap-mode-liquid_glass_pill .cap-dim { font-weight: 600; color: rgba(226, 232, 240, 0.72); }
+  .cap-mode-liquid_glass_pill .cap-bold { font-weight: 850; color: #ffffff; }
+  .cap-liquid-hi {
+    font-weight: 900; color: var(--pop);
+    text-shadow: 0 0 26px rgba(var(--pop-rgb), 0.70);
+  }
+
+  /* Mode 8: 2026 Tactile Zine Marker Highlight (anti-AI-sameness editorial look) */
+  .cap-mode-zine_marker .cap-w { font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif; }
+  .cap-mode-zine_marker .cap-dim { font-weight: 600; color: #6b655c; }
+  .cap-mode-zine_marker .cap-bold { font-weight: 900; color: #0f1116; letter-spacing: -0.04em; }
+  .cap-zine-hi {
+    font-weight: 900; color: var(--on-pop);
+    background: var(--pop);
+    padding: 3px 16px 5px 16px;
+    transform: rotate(-1.8deg);
+    box-shadow: 6px 6px 0 #0f1116;
   }
 """
