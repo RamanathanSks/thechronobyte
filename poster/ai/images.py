@@ -14,16 +14,20 @@ from urllib.parse import quote
 import requests
 from PIL import Image, ImageStat
 
-from poster.ai.llm import GEMINI_API_BASE
 from poster.utils.imaging import are_visuals_duplicate, visual_signature
 from poster.utils.seeds import story_seed
 from poster.utils.text import HIGHLIGHT_ENTITY_RE, URL_RE, clean_line, shorten_clean
 
 LOGGER = logging.getLogger(__name__)
 
-DEFAULT_GEMINI_IMAGE_MODELS = ("gemini-2.5-flash-image", "gemini-2.0-flash-preview-image-generation")
+GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+DEFAULT_GEMINI_IMAGE_MODELS = (
+    "gemini-nano-banana-2.1",
+    "gemini-3.1-flash-lite-image",
+    "gemini-nano-banana-3",
+)
 POLLINATIONS_IMAGE_BASE = "https://image.pollinations.ai/prompt"
-AI_IMAGE_HTTP_TIMEOUT = (10, 38)
+AI_IMAGE_HTTP_TIMEOUT = (10, 45)
 
 
 _CAMERA_ANGLES = (
@@ -71,11 +75,33 @@ def _is_usable_generated_image(img: Image.Image) -> bool:
     return stddev >= 7.5
 
 
+def _extract_interaction_image_b64(payload: dict[str, Any]) -> str | None:
+    """Extract base64 image data from a Gemini Interactions API response (or legacy generateContent fallback)."""
+    steps = payload.get("steps")
+    if isinstance(steps, list):
+        for step in reversed(steps):
+            if not isinstance(step, dict):
+                continue
+            for item in reversed(step.get("content") or []):
+                if isinstance(item, dict) and item.get("type") == "image" and isinstance(item.get("data"), str) and item["data"]:
+                    return item["data"]
+    candidates = payload.get("candidates") or []
+    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+    for part in parts:
+        inline = part.get("inlineData") or part.get("inline_data") if isinstance(part, dict) else None
+        b64_data = inline.get("data") if isinstance(inline, dict) else None
+        if isinstance(b64_data, str) and b64_data:
+            return b64_data
+    return None
+
+
 def _generate_via_gemini_image(
     api_key: str,
     prompt: str,
     state: dict[str, Any],
     lock: threading.Lock,
+    *,
+    aspect_hint: str = "landscape",
 ) -> tuple[Image.Image, str] | None:
     with lock:
         if state.get("gemini_blocked"):
@@ -83,20 +109,25 @@ def _generate_via_gemini_image(
 
     configured = os.getenv("GEMINI_IMAGE_MODEL", "").strip()
     models = tuple(dict.fromkeys(([configured] if configured else []) + list(DEFAULT_GEMINI_IMAGE_MODELS)))
+    aspect_ratio = "4:5" if aspect_hint == "portrait" else "16:9"
 
     for model in models:
-        url = f"{GEMINI_API_BASE}/{model}:generateContent"
         try:
             resp = requests.post(
-                url,
+                GEMINI_INTERACTIONS_URL,
                 headers={
                     "Content-Type": "application/json",
                     "x-goog-api-key": api_key,
+                    "Api-Revision": "2026-05-20",
                 },
                 json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "responseModalities": ["TEXT", "IMAGE"],
+                    "model": model,
+                    "input": [{"type": "text", "text": prompt}],
+                    "response_modalities": ["image"],
+                    "response_format": {
+                        "type": "image",
+                        "aspect_ratio": aspect_ratio,
+                        "image_size": "1K",
                     },
                 },
                 timeout=AI_IMAGE_HTTP_TIMEOUT,
@@ -109,17 +140,13 @@ def _generate_via_gemini_image(
                 )
                 continue
             resp.raise_for_status()
-            candidates = resp.json().get("candidates") or []
-            parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
-            for part in parts:
-                inline = part.get("inlineData") or part.get("inline_data") if isinstance(part, dict) else None
-                b64_data = inline.get("data") if isinstance(inline, dict) else None
-                if isinstance(b64_data, str) and b64_data:
-                    raw = base64.b64decode(b64_data)
-                    with Image.open(io.BytesIO(raw)) as opened:
-                        rgb = opened.convert("RGB")
-                    if _is_usable_generated_image(rgb):
-                        return rgb, f"gemini:{model}"
+            b64_data = _extract_interaction_image_b64(resp.json())
+            if isinstance(b64_data, str) and b64_data:
+                raw = base64.b64decode(b64_data)
+                with Image.open(io.BytesIO(raw)) as opened:
+                    rgb = opened.convert("RGB")
+                if _is_usable_generated_image(rgb):
+                    return rgb, f"gemini:{model}"
         except Exception as error:
             LOGGER.info("[2/6 AI Media] Gemini image model '%s' skipped (%s).", model, type(error).__name__)
 
@@ -200,7 +227,13 @@ def generate_ai_slide_image(
 
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     if gemini_key:
-        gem_res = _generate_via_gemini_image(gemini_key, prompt, shared_state, shared_lock)
+        gem_res = _generate_via_gemini_image(
+            gemini_key,
+            prompt,
+            shared_state,
+            shared_lock,
+            aspect_hint=aspect_hint,
+        )
         if gem_res is not None:
             img, provider = gem_res
             return {"image": img, "credit": "AI VISUAL", "origin": provider, "visual_sig": visual_signature(img)}

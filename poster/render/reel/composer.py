@@ -37,9 +37,12 @@ SURFACE_MATERIALS: tuple[str, ...] = (
     "swiss_colorblock",
     "terminal_matrix_dark",
     "frosted_studio_light",
+    "liquid_glass_2026",
+    "viral_split_feed",
+    "tactile_zine_grain",
 )
 
-LIGHT_SURFACES = frozenset({"warm_editorial_paper", "frosted_studio_light"})
+LIGHT_SURFACES = frozenset({"warm_editorial_paper", "frosted_studio_light", "tactile_zine_grain"})
 
 TYPOGRAPHY_PAIRINGS: dict[str, tuple[str, str, str]] = {
     "poster_impact": ("'Anton', 'Space Grotesk', sans-serif", "'Plus Jakarta Sans', sans-serif", "'JetBrains Mono', monospace"),
@@ -57,6 +60,8 @@ MOTION_GRAMMARS: tuple[str, ...] = (
     "clip_wipe",
     "tilt_3d",
     "snap_editorial",
+    "punch_cut_zoom",
+    "kinetic_glitch_snap",
 )
 
 PROGRESS_STYLES: tuple[str, ...] = ("top_bar", "beat_pills", "corner_counter")
@@ -68,6 +73,8 @@ HERO_LAYOUTS: tuple[str, ...] = (
     "hero_macbook_reveal",
     "hero_iphone_lockscreen",
     "hero_breaking_ticker",
+    "hero_viral_split",
+    "hero_kinetic_slam",
 )
 SETUP_LAYOUTS: tuple[str, ...] = (
     "setup_diag_split",
@@ -159,13 +166,15 @@ def synthesize_video_blueprint(
     progress_style = _pick_from(PROGRESS_STYLES, digest, 6)
     accent_treatment = _pick_from(ACCENT_TREATMENTS, digest, 8)
 
-    # Caption mode must harmonize with light vs dark surface contrast.
+    # Caption mode must harmonize with light vs dark surface contrast (including 2026 viral modes).
     if is_light:
-        caption_mode = "paper_ink"
+        caption_mode = "zine_marker" if surface == "tactile_zine_grain" else _pick_from(("paper_ink", "zine_marker"), digest, 10)
+    elif surface == "liquid_glass_2026":
+        caption_mode = "liquid_glass_pill"
     else:
-        dark_caps = ("figma_top", "cinema_bot", "hud_top", "bold_pill_bot")
+        dark_caps = ("hormozi_pop", "liquid_glass_pill", "bold_pill_bot", "cinema_bot", "figma_top", "hud_top")
         caption_mode = _pick_from(dark_caps, digest, 10)
-    captions_at_bottom = caption_mode in {"cinema_bot", "bold_pill_bot"}
+    captions_at_bottom = caption_mode in {"cinema_bot", "bold_pill_bot", "hormozi_pop"}
 
     # Modular per-beat layouts (each beat independently selected from story entropy + beat content!).
     hero_layout = _pick_from(HERO_LAYOUTS, digest, 12)
@@ -228,13 +237,47 @@ def synthesize_video_blueprint(
 
 
 # --------------------------------------------------------------------------- per-beat HTML builders
-def _render_hero_beat(layout: str, facts: dict[str, Any], date_label: str) -> str:
+def _render_hero_beat(layout: str, facts: dict[str, Any], date_label: str, hook_badge: str = "") -> str:
     imgs = facts["imgs"]
     eyebrow = "UNCONFIRMED LEAK" if facts["is_rumor"] else f"{facts['source'].upper()} · {facts['brand'].upper()}"
+    flash_badge = hook_badge or ("RUMOR / LEAK WATCH" if facts["is_rumor"] else "WAIT FOR THE CATCH")
     words = facts["banner"].split()
     half = max(1, len(words) // 2)
     line_a = " ".join(words[:half])
     line_b = " ".join(words[half:]) or facts["brand"]
+
+    if layout == "hero_viral_split":
+        return f"""
+        <div class="dyn-viral-split" id="s0-card">
+          <div class="dyn-vs-media">
+            {_img(imgs[0], "dyn-cover-img", "s0-img")}
+            <div class="dyn-vs-scrim"></div>
+            <div class="dyn-flash-badge" id="s0-pop">⚡ {html.escape(flash_badge)}</div>
+            <div class="dyn-vs-stat-chip">{html.escape(facts['stat'])}</div>
+          </div>
+          <div class="dyn-vs-copy">
+            <div class="dyn-eyebrow">{html.escape(eyebrow)}</div>
+            <div class="dyn-kinetic-a" id="s0-title">{html.escape(line_a.upper())}</div>
+            <div class="dyn-kinetic-b">{html.escape(line_b.upper())}</div>
+            <p class="dyn-sub">{html.escape(_trunc(facts['setup_text'], 84))}</p>
+          </div>
+        </div>"""
+
+    if layout == "hero_kinetic_slam":
+        return f"""
+        <div class="dyn-kinetic-hero" id="s0-card">
+          {_img(imgs[0], "dyn-cover-img", "s0-img")}
+          <div class="dyn-kinetic-scrim"></div>
+          <div class="dyn-kinetic-top">
+            <span class="dyn-flash-badge" id="s0-pop">⚡ {html.escape(flash_badge)}</span>
+          </div>
+          <div class="dyn-kinetic-center">
+            <div class="dyn-eyebrow">{html.escape(eyebrow)}</div>
+            <div class="dyn-slam-line a" id="s0-title">{html.escape(line_a.upper())}</div>
+            <div class="dyn-slam-line b">{html.escape(line_b.upper())}</div>
+            <div class="dyn-slam-stat">{html.escape(facts['stat'])} · {html.escape(facts['brand'].upper())}</div>
+          </div>
+        </div>"""
 
     if layout == "hero_macbook_reveal":
         screen = f"""
@@ -252,7 +295,7 @@ def _render_hero_beat(layout: str, facts: dict[str, Any], date_label: str) -> st
         </div>"""
         return f"""
         <div class="dyn-hero-device" id="s0-rig">
-          {build_macbook_pro_html(screen, screen_id="s0-screen")}
+          {build_macbook_pro_html(screen, date_label=date_label)}
         </div>"""
 
     if layout == "hero_iphone_lockscreen":
@@ -273,7 +316,7 @@ def _render_hero_beat(layout: str, facts: dict[str, Any], date_label: str) -> st
         return f"""
         <div class="dyn-hero-phone">
           <div class="dyn-bg-giant" id="s0-title">{html.escape(facts['brand'].upper())}</div>
-          {build_iphone_pro_html(screen, screen_id="s0-screen")}
+          {build_iphone_pro_html(screen)}
         </div>"""
 
     if layout == "hero_magazine_cover":
@@ -606,7 +649,16 @@ def _render_twist_beat(layout: str, facts: dict[str, Any]) -> str:
     </div>"""
 
 
-def _render_closer_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str, Any], handle: str) -> str:
+def _render_closer_beat(
+    layout: str,
+    facts: dict[str, Any],
+    beat_spec: dict[str, Any],
+    handle: str,
+    share_trigger: str = "",
+) -> str:
+    share_text = share_trigger or "SEND TO A FRIEND ✈️"
+    share_ribbon = f'<div class="dyn-share-ribbon" id="s5-share">{html.escape(share_text)}</div>'
+
     if layout == "interactive_pause_brief":
         specs = beat_spec.get("specs") if isinstance(beat_spec.get("specs"), list) else []
         if not specs:
@@ -628,6 +680,7 @@ def _render_closer_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str,
         <div class="dyn-card dyn-closer-card" id="s5-card">
           <div class="dyn-pill">{html.escape(p_title)}</div>
           <div class="dyn-spec-list">{rows}</div>
+          {share_ribbon}
           <div class="dyn-handle">{html.escape(handle)} · VERIFIED BRIEF</div>
         </div>"""
 
@@ -648,6 +701,7 @@ def _render_closer_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str,
             <div class="dyn-vbtn a" id="s5-va">{html.escape(facts['opt_a'])}</div>
             <div class="dyn-vbtn b" id="s5-vb">{html.escape(facts['opt_b'])}</div>
           </div>
+          {share_ribbon}
           <div class="dyn-handle">{html.escape(handle)}</div>
         </div>"""
 
@@ -660,6 +714,7 @@ def _render_closer_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str,
             <div class="dyn-verdict-stamp a" id="s5-va">{html.escape(facts['opt_a'])}</div>
             <div class="dyn-verdict-stamp b" id="s5-vb">{html.escape(facts['opt_b'])}</div>
           </div>
+          {share_ribbon}
           <div class="dyn-handle">{html.escape(handle)} · LEAK WATCH</div>
         </div>"""
 
@@ -672,6 +727,7 @@ def _render_closer_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str,
             <div class="dyn-pred-opt a" id="s5-va"><span>A</span><strong>{html.escape(facts['opt_a'])}</strong></div>
             <div class="dyn-pred-opt b" id="s5-vb"><span>B</span><strong>{html.escape(facts['opt_b'])}</strong></div>
           </div>
+          {share_ribbon}
           <div class="dyn-handle">{html.escape(handle)} · FUTURE WATCH</div>
         </div>"""
 
@@ -684,6 +740,7 @@ def _render_closer_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str,
         <div class="dyn-vbtn a" id="s5-va">{html.escape(facts['opt_a'])}</div>
         <div class="dyn-vbtn b" id="s5-vb">{html.escape(facts['opt_b'])}</div>
       </div>
+      {share_ribbon}
       <div class="dyn-handle">{html.escape(handle)}</div>
     </div>"""
 
@@ -691,6 +748,31 @@ def _render_closer_beat(layout: str, facts: dict[str, Any], beat_spec: dict[str,
 # --------------------------------------------------------------------------- surface & chrome builders
 def _surface_background_html(surface: str, facts: dict[str, Any]) -> str:
     imgs = facts["imgs"]
+    if surface == "liquid_glass_2026":
+        return (
+            '<div class="dyn-bg-layer surf-liquid">'
+            f'  {_img(imgs[0], "dyn-cover-img liq-bg-blur")}'
+            '  <div class="liq-scrim"></div>'
+            '  <div class="liq-prism p1" id="bg-orb-1"></div>'
+            '  <div class="liq-prism p2" id="bg-orb-2"></div>'
+            '</div>'
+        )
+    if surface == "viral_split_feed":
+        return (
+            '<div class="dyn-bg-layer surf-viral-split">'
+            '  <div class="vs-bg-top"></div>'
+            '  <div class="vs-bg-beam" id="bg-orb-1"></div>'
+            '  <div class="vs-bg-bot"></div>'
+            '</div>'
+        )
+    if surface == "tactile_zine_grain":
+        return (
+            '<div class="dyn-bg-layer surf-zine">'
+            '  <div class="zine-halftone"></div>'
+            '  <div class="zine-tape t1" id="bg-orb-1"></div>'
+            '  <div class="zine-tape t2" id="bg-orb-2"></div>'
+            '</div>'
+        )
     if surface == "blueprint_cad_grid":
         return (
             '<div class="dyn-bg-layer surf-cad">'
@@ -779,6 +861,14 @@ def _build_motion_js(bp: dict[str, Any]) -> str:
         enter_from = "{ opacity: 0, rotateY: -12, scale: 0.93 }"
         enter_to = "{ opacity: 1, rotateY: 0, scale: 1, duration: 0.50, ease: 'back.out(1.3)' }"
         exit_to = "{ opacity: 0, rotateY: 10, duration: 0.24, ease: 'power2.in' }"
+    elif motion == "punch_cut_zoom":
+        enter_from = "{ opacity: 0, scale: 1.16 }"
+        enter_to = "{ opacity: 1, scale: 1, duration: 0.30, ease: 'expo.out' }"
+        exit_to = "{ opacity: 0, scale: 0.90, duration: 0.16, ease: 'power2.in' }"
+    elif motion == "kinetic_glitch_snap":
+        enter_from = "{ opacity: 0, x: -46, skewX: -6, scale: 1.05 }"
+        enter_to = "{ opacity: 1, x: 0, skewX: 0, scale: 1, duration: 0.28, ease: 'back.out(1.6)' }"
+        exit_to = "{ opacity: 0, x: 38, skewX: 5, duration: 0.16, ease: 'power2.in' }"
     else:
         enter_from = "{ opacity: 0, y: 42 }"
         enter_to = "{ opacity: 1, y: 0, duration: 0.36, ease: 'power2.out' }"
@@ -829,16 +919,30 @@ def _build_motion_js(bp: dict[str, Any]) -> str:
     tl.to("#mid-interact-pill", {{ opacity: 0, y: -14, duration: 0.25 }}, b({closer_idx}).start - 0.15);
   }}
 
-  // Per-scene choreography using story's unique transition grammar ({motion})
+  // Per-scene choreography + 2.5-second pattern-interrupt engine ({motion})
+  const flashEl = document.getElementById("viral-flash-cut");
   for (let i = 0; i < beatCount; i++) {{
     const el = document.getElementById("scene-" + i);
     if (!el) continue;
     const st = b(i).start;
     const en = b(i).end;
+    const dur = Math.max(1.0, en - st);
     if (i === 0) {{
       tl.set(el, {{ opacity: 1 }}, 0);
+      tl.fromTo(el, {{ scale: 1.06 }}, {{ scale: 1.0, duration: 0.38, ease: "expo.out" }}, 0);
     }} else {{
       tl.fromTo(el, {enter_from}, {enter_to}, st);
+      if (flashEl) {{
+        tl.fromTo(flashEl, {{ opacity: 0.22 }}, {{ opacity: 0, duration: 0.16, ease: "power2.out" }}, st);
+      }}
+    }}
+    // 2.5-second retention pattern interrupt: punch-zoom camera shifts so no static frame exceeds 2.5s
+    if (dur >= 3.6) {{
+      for (let tOff = 2.4; tOff < dur - 0.9; tOff += 2.5) {{
+        const punchScale = (Math.round(tOff) % 2 === 0) ? 1.048 : 1.018;
+        tl.to(el, {{ scale: punchScale, duration: 0.22, ease: "power2.out" }}, st + tOff);
+        tl.to(el, {{ scale: 1.0, duration: 0.45, ease: "power1.out" }}, st + tOff + 0.24);
+      }}
     }}
     if (i < beatCount - 1) {{
       tl.to(el, {exit_to}, Math.max(st + 0.4, en - 0.24));
@@ -921,6 +1025,10 @@ def _build_motion_js(bp: dict[str, Any]) -> str:
       tl.fromTo(row, {{ opacity: 0, x: -24 }}, {{ opacity: 1, x: 0, duration: 0.34, ease: "power2.out" }}, b({closer_idx}).start + 0.25 + idx * 0.25);
     }}
   }});
+  if (document.getElementById("s5-share")) {{
+    tl.fromTo("#s5-share", {{ opacity: 0, y: 18, scale: 0.92 }}, {{ opacity: 1, y: 0, scale: 1, duration: 0.42, ease: "back.out(1.8)" }}, b({closer_idx}).start + 0.72);
+    tl.to("#s5-share", {{ scale: 1.05, duration: 0.34, yoyo: true, repeat: 1, ease: "sine.inOut" }}, b({closer_idx}).start + 1.85);
+  }}
 """
 
 
@@ -933,7 +1041,7 @@ def _build_dynamic_css(bp: dict[str, Any]) -> str:
     stage_bot = "380px" if bp["captions_at_bottom"] else "195px"
 
     if is_light:
-        bg_hex = "#f4efe6" if surface == "warm_editorial_paper" else "#eef2f7"
+        bg_hex = "#f5efe2" if surface in {"warm_editorial_paper", "tactile_zine_grain"} else "#eef2f7"
         fg_hex = "#11141c"
         fg_muted = "#475569"
         card_bg = "rgba(255, 255, 255, 0.90)"
@@ -944,8 +1052,8 @@ def _build_dynamic_css(bp: dict[str, Any]) -> str:
         bg_hex = "#040a16" if surface == "blueprint_cad_grid" else ("#080b10" if surface == "terminal_matrix_dark" else "#0a0d16")
         fg_hex = "#f8fafc"
         fg_muted = "rgba(226, 232, 240, 0.74)"
-        card_bg = "rgba(15, 21, 35, 0.84)"
-        card_border = "rgba(255, 255, 255, 0.14)"
+        card_bg = "rgba(18, 24, 40, 0.62)" if surface == "liquid_glass_2026" else "rgba(15, 21, 35, 0.84)"
+        card_border = "rgba(255, 255, 255, 0.24)" if surface == "liquid_glass_2026" else "rgba(255, 255, 255, 0.14)"
         pill_bg = "rgba(var(--pop-rgb), 0.18)"
         pill_fg = "#ffffff"
 
@@ -984,6 +1092,11 @@ def _build_dynamic_css(bp: dict[str, Any]) -> str:
     background: var(--dyn-bg); color: var(--dyn-fg); font-family: var(--body-font);
     perspective: 1400px;
   }}
+  .dyn-flash-cut {{
+    position: absolute; inset: 0; z-index: 99; pointer-events: none;
+    background: radial-gradient(circle at 50% 40%, #ffffff, rgba(var(--pop-rgb), 0.85));
+    opacity: 0; mix-blend-mode: screen;
+  }}
   .dyn-bg-layer {{ position: absolute; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }}
   .surf-obsidian {{ background: radial-gradient(circle at 22% 18%, rgba(var(--pop-rgb), 0.22), transparent 52%), #080b14; }}
   .surf-aurora {{ background: radial-gradient(circle at 50% 45%, rgba(var(--pop-rgb), 0.30), #060913 70%); }}
@@ -1005,6 +1118,22 @@ def _build_dynamic_css(bp: dict[str, Any]) -> str:
   .cin-flare {{ position: absolute; top: 28%; left: -10%; width: 120%; height: 14px; background: linear-gradient(90deg, transparent, rgba(var(--pop-rgb), 0.65), transparent); filter: blur(12px); }}
   .cin-bar {{ position: absolute; left: 0; right: 0; height: 92px; background: #000000; z-index: 60; }}
   .cin-bar.top {{ top: 0; }} .cin-bar.bot {{ bottom: 0; }}
+  /* 2026 Viral Surfaces: Apple Liquid Glass, Split Feed, Tactile Zine */
+  .surf-liquid {{ background: #060914; }}
+  .liq-bg-blur {{ filter: blur(42px) saturate(1.65) brightness(0.42); transform: scale(1.18); }}
+  .liq-scrim {{ position: absolute; inset: 0; background: radial-gradient(circle at 24% 20%, rgba(var(--pop-rgb), 0.28), transparent 55%), linear-gradient(180deg, rgba(5,8,18,0.48), rgba(5,8,18,0.82)); }}
+  .liq-prism {{ position: absolute; border-radius: 42%; border: 2px solid rgba(255,255,255,0.20); background: linear-gradient(135deg, rgba(255,255,255,0.12), rgba(var(--pop-rgb), 0.14)); backdrop-filter: blur(24px); }}
+  .liq-prism.p1 {{ width: 520px; height: 520px; top: -110px; right: -120px; transform: rotate(22deg); }}
+  .liq-prism.p2 {{ width: 480px; height: 480px; bottom: -140px; left: -130px; transform: rotate(-18deg); }}
+  .surf-viral-split {{ background: #06080f; }}
+  .vs-bg-top {{ position: absolute; top: 0; left: 0; right: 0; height: 48%; background: linear-gradient(180deg, rgba(var(--pop-rgb), 0.22), transparent); }}
+  .vs-bg-beam {{ position: absolute; top: 47%; left: -10%; width: 120%; height: 6px; background: linear-gradient(90deg, transparent, var(--pop), transparent); box-shadow: 0 0 28px rgba(var(--pop-rgb), 0.75); }}
+  .vs-bg-bot {{ position: absolute; bottom: 0; left: 0; right: 0; height: 52%; background: #070910; }}
+  .surf-zine {{ background: #f5efe2; }}
+  .zine-halftone {{ position: absolute; inset: 0; background-image: radial-gradient(rgba(15,17,22,0.14) 2px, transparent 2px); background-size: 22px 22px; }}
+  .zine-tape {{ position: absolute; height: 54px; width: 420px; background: rgba(var(--pop-rgb), 0.28); border: 2px solid rgba(15,17,22,0.22); }}
+  .zine-tape.t1 {{ top: 72px; right: -80px; transform: rotate(12deg); }}
+  .zine-tape.t2 {{ bottom: 130px; left: -90px; transform: rotate(-9deg); }}
   .aur-orb {{ position: absolute; border-radius: 50%; filter: blur(95px); opacity: 0.45; }}
   .aur-orb.o1 {{ width: 680px; height: 680px; top: -120px; left: -120px; background: var(--pop); }}
   .aur-orb.o2 {{ width: 620px; height: 620px; bottom: -100px; right: -120px; background: rgb(var(--wash-rgb)); }}
@@ -1039,7 +1168,7 @@ def _build_dynamic_css(bp: dict[str, Any]) -> str:
   .dyn-card {{
     background: var(--card-bg); border: var(--card-bw) solid var(--card-border);
     border-radius: var(--card-radius); box-shadow: var(--card-shadow);
-    backdrop-filter: blur(18px); padding: 34px;
+    backdrop-filter: blur(22px) saturate(140%); padding: 34px;
   }}
   .dyn-cover-img {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
   .dyn-cover-scrim {{ position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0.22), rgba(0,0,0,0.78)); }}
@@ -1054,7 +1183,37 @@ def _build_dynamic_css(bp: dict[str, Any]) -> str:
   .dyn-sub {{ font-size: 25px; font-weight: 600; line-height: 1.35; color: var(--dyn-muted); margin-top: 12px; }}
   .pop-txt {{ color: var(--pop); }}
 
-  /* Hero variants */
+  /* Hero variants (including 2026 Viral Split & Kinetic Slam) */
+  .dyn-flash-badge {{
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 12px 24px; border-radius: 999px;
+    background: var(--pop); color: var(--on-pop);
+    font-family: var(--mono-font); font-size: 21px; font-weight: 900; letter-spacing: 0.12em;
+    box-shadow: 0 12px 32px rgba(var(--pop-rgb), 0.55);
+  }}
+  .dyn-viral-split {{
+    height: 100%; display: flex; flex-direction: column; overflow: hidden;
+    border-radius: var(--card-radius); border: var(--card-bw) solid var(--card-border);
+    background: var(--card-bg); box-shadow: var(--card-shadow);
+  }}
+  .dyn-vs-media {{ position: relative; flex: 1 1 54%; overflow: hidden; }}
+  .dyn-vs-scrim {{ position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0.34), transparent 45%, rgba(0,0,0,0.72)); }}
+  .dyn-vs-media .dyn-flash-badge {{ position: absolute; top: 24px; left: 24px; z-index: 4; }}
+  .dyn-vs-stat-chip {{ position: absolute; right: 24px; bottom: 20px; z-index: 4; padding: 10px 22px; border-radius: 14px; background: rgba(7,10,18,0.86); border: 2px solid var(--pop); color: #ffffff; font-family: var(--disp-font); font-size: 34px; font-weight: 900; }}
+  .dyn-vs-copy {{ flex: 1 1 46%; padding: 30px 32px; display: flex; flex-direction: column; justify-content: center; }}
+  .dyn-kinetic-a {{ font-family: var(--disp-font); font-size: 58px; font-weight: 900; line-height: 1.02; color: var(--dyn-fg); }}
+  .dyn-kinetic-b {{ font-family: var(--disp-font); font-size: 58px; font-weight: 900; line-height: 1.02; color: var(--pop); }}
+  .dyn-kinetic-hero {{
+    position: relative; height: 100%; border-radius: var(--card-radius); overflow: hidden;
+    border: var(--card-bw) solid rgba(var(--pop-rgb), 0.45); box-shadow: var(--card-shadow);
+  }}
+  .dyn-kinetic-scrim {{ position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.68) 55%, rgba(0,0,0,0.94) 100%); }}
+  .dyn-kinetic-top {{ position: absolute; top: 34px; left: 34px; z-index: 5; }}
+  .dyn-kinetic-center {{ position: absolute; left: 34px; right: 34px; bottom: 48px; z-index: 5; display: flex; flex-direction: column; gap: 8px; }}
+  .dyn-slam-line {{ font-family: var(--disp-font); font-size: 76px; font-weight: 900; line-height: 0.98; letter-spacing: -0.01em; }}
+  .dyn-slam-line.a {{ color: #ffffff; text-shadow: 0 10px 30px rgba(0,0,0,0.90); }}
+  .dyn-slam-line.b {{ color: var(--pop); text-shadow: 0 0 36px rgba(var(--pop-rgb), 0.65), 0 10px 30px rgba(0,0,0,0.92); }}
+  .dyn-slam-stat {{ margin-top: 14px; display: inline-block; align-self: flex-start; padding: 10px 20px; border-radius: 12px; background: rgba(255,255,255,0.12); backdrop-filter: blur(16px); border: 1.5px solid rgba(255,255,255,0.22); font-family: var(--mono-font); font-size: 20px; font-weight: 900; color: #ffffff; }}
   .dyn-poster-hero {{ position: relative; height: 100%; border-radius: var(--card-radius); overflow: hidden; border: var(--card-bw) solid var(--card-border); box-shadow: var(--card-shadow); }}
   .dyn-poster-scrim {{ position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0.88) 88%); }}
   .dyn-poster-stack {{ position: absolute; left: 38px; right: 38px; bottom: 44px; z-index: 4; }}
@@ -1165,13 +1324,18 @@ def _build_dynamic_css(bp: dict[str, Any]) -> str:
   .dyn-quote-body {{ padding: 30px; display: flex; flex-direction: column; gap: 14px; }}
   .dyn-quote-divider {{ height: 3px; width: 100%; background: var(--pop); margin: 6px 0; }}
 
-  /* Interactive Closer variants (5 distinct interactive UIs) */
-  .dyn-closer-card {{ text-align: center; display: flex; flex-direction: column; gap: 26px; padding: 42px 34px; border-color: rgba(var(--pop-rgb), 0.6); }}
+  /* Interactive Closer variants (5 distinct interactive UIs + DM-Share Ribbon) */
+  .dyn-closer-card {{ text-align: center; display: flex; flex-direction: column; gap: 24px; padding: 40px 34px; border-color: rgba(var(--pop-rgb), 0.6); }}
   .dyn-closer-q {{ font-family: var(--disp-font); font-size: 48px; font-weight: 900; line-height: 1.08; }}
   .dyn-vrow {{ display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }}
   .dyn-vbtn {{ padding: 28px 18px; border-radius: 18px; font-family: var(--disp-font); font-size: 30px; font-weight: 900; }}
   .dyn-vbtn.a {{ background: var(--pop); color: var(--on-pop); }}
   .dyn-vbtn.b {{ background: transparent; color: var(--dyn-fg); border: 3px solid var(--card-border); }}
+  .dyn-share-ribbon {{
+    align-self: center; padding: 14px 28px; border-radius: 999px;
+    background: rgba(var(--pop-rgb), 0.18); border: 2px solid var(--pop);
+    color: var(--dyn-fg); font-family: var(--mono-font); font-size: 20px; font-weight: 900; letter-spacing: 0.10em;
+  }}
   .dyn-meter-box {{ padding: 14px 8px; }}
   .dyn-meter-track {{ position: relative; height: 24px; border-radius: 99px; background: var(--card-border); }}
   .dyn-meter-fill {{ height: 100%; width: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--pop), #f59e0b); transform-origin: left center; }}
@@ -1213,10 +1377,13 @@ def build_dynamic_world_bundle(
         beats[-1] if beats and isinstance(beats[-1], dict) else {},
     )
 
+    hook_badge = str(reel_script.get("hook_badge") or "").strip()
+    share_trigger = str(reel_script.get("share_trigger") or "").strip()
+
     layouts = bp["beat_layouts"]
     dive_count = bp.get("dive_count", 1)
     scenes = [
-        _render_hero_beat(layouts[0], facts, date_label),
+        _render_hero_beat(layouts[0], facts, date_label, hook_badge=hook_badge),
         _render_setup_beat(layouts[1], facts, b1),
     ]
     for di in range(dive_count):
@@ -1225,7 +1392,7 @@ def build_dynamic_world_bundle(
     scenes.extend([
         _render_stat_beat(layouts[2 + dive_count], facts),
         _render_twist_beat(layouts[3 + dive_count], facts),
-        _render_closer_beat(layouts[4 + dive_count], facts, closer_beat, handle),
+        _render_closer_beat(layouts[4 + dive_count], facts, closer_beat, handle, share_trigger=share_trigger),
     ])
 
     scenes_html = "".join(
@@ -1245,6 +1412,7 @@ def build_dynamic_world_bundle(
     world_html = f"""
     <div class="dyn-world" data-blueprint="{html.escape(bp['signature'])}">
       {_surface_background_html(bp['surface'], facts)}
+      <div class="dyn-flash-cut" id="viral-flash-cut"></div>
       {_progress_chrome_html(bp['progress_style'], beat_count=len(scenes))}
       {mid_pill_html}
       <div class="dyn-stage">

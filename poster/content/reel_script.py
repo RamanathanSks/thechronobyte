@@ -606,7 +606,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
     else:
         sp_a = _strip_emoji_for_speech(opt_a) or "Option A"
         sp_b = _strip_emoji_for_speech(opt_b) or "Option B"
-        b6_spoken = profile["closer_spoken"].format(a=sp_a.lower(), b=sp_b.lower())
+        b6_spoken = profile["closer_spoken"].format(a=sp_a.lower(), b=sp_b.lower(), subj=subj)
         b6_interactive = {
             "mode": closer_mode,
             "spoken": b6_spoken,
@@ -697,10 +697,15 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
         },
     ]
 
+    hook_badge = "RUMOR / LEAK WATCH" if is_rumor else str(profile.get("hook_badge") or "WAIT FOR IT")
+    share_trigger = str(profile.get("share_trigger") or "SEND TO A FRIEND ✈️")
+
     return {
         "provider": "local",
         "delivery_style": delivery_style,
         "delivery_label": profile["label"],
+        "hook_badge": hook_badge,
+        "share_trigger": share_trigger,
         "interactive_hook": interactive_hook,
         "template": template,
         "audio_mood": _pick_audio_mood(topic, delivery_style=delivery_style, seed=seed),
@@ -722,29 +727,35 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
     recommended_beats = len(fallback.get("beats") or []) or 6
 
     system_prompt = (
-        "You are an elite, versatile short-form video creator & director for @thechronobyte.\n"
-        "Turn this verified news article into a crystal-clear, dynamic, genuinely interactive **45-75 second vertical 9:16 Instagram Reel**.\n\n"
+        "You are an elite, viral 2026 short-form video creator & director for @thechronobyte engineered to break 100K+ views.\n"
+        "Turn this verified news article into a scroll-stopping, high-retention, forwardable **vertical 9:16 Instagram Reel**.\n\n"
         f"ACTIVE DELIVERY STYLE: {delivery_style} ({profile['label']})\n"
         f"STYLE TONE: {profile['tone']}\n"
         f"VOICE DIRECTION: {profile['ai_voice_rules']}\n\n"
-        "CRITICAL STORYTELLING RULES:\n"
-        "1. NEVER USE A REPETITIVE FORMULA! Adapt your opening hook, section kickers, pacing, and transitions "
-        "to match the ACTIVE DELIVERY STYLE and the actual emotion of this specific story (urgent buzz, sensitive & "
-        "respectful, casual friend, playful wit, detective leak, rivalry debate, launch hype, engineering lab, "
-        "sci-fi future, or indie developer). Never copy-paste the article verbatim.\n"
-        "2. FULL CLARITY — DYNAMIC BEAT COUNT (6 TO 9 BEATS, DO NOT COMPROMISE ON CONTENT):\n"
-        "   - ALWAYS explain WHAT happened, HOW it works, WHY it matters, real numbers/specs, and the catch clearly!\n"
-        "   - For quick/simple updates, return **6 beats** (hook, setup, deep_dive, numbers, catch, interactive; ~110-135 words total).\n"
+        "2026 VIRAL ALGORITHM & RETENTION RULES (Watch Time + Replays + DM Sends per Reach):\n"
+        "1. KILL THE 'BORING NEWS VIDEO' OPENER — ACE THE 0-3 SECOND MICRO-HOOK:\n"
+        "   - NEVER open like an RSS bulletin ('Today Company X announced...'). Open mid-tension with a curiosity gap, "
+        "contrarian contrast, POV, or jaw-dropping number that stops the thumb instantly AND teases an open loop "
+        "(e.g. 'Wait until you see the catch' / 'Look at the number nobody noticed').\n"
+        "   - Provide a 2-4 word uppercase 'hook_badge' (e.g. 'WAIT FOR THE CATCH', 'NO WAY THIS IS REAL', 'SAVE THESE SPECS', "
+        "or 'RUMOR / LEAK WATCH' for rumors / 'HIGH-IMPACT UPDATE' for sensitive news).\n"
+        "2. FULL CLARITY WITHOUT BORING FILLER — DYNAMIC BEAT COUNT (6 TO 9 BEATS):\n"
+        "   - ALWAYS explain WHAT happened, HOW it works, WHY it matters, real numbers/specs, and the catch clearly — "
+        "in crisp, human, high-momentum spoken phrasing (zero corporate press-release jargon!).\n"
+        "   - For quick updates, return **6 beats** (hook, setup, deep_dive, numbers, catch, interactive; ~105-130 punchy words for tight 35-45s retention).\n"
         "   - For rich/technical stories (GitHub codebases, Hugging Face models, arXiv papers, multi-feature launches, deep leaks), "
-        "DYNAMICALLY INSERT **1 to 3 extra 'deep_dive' beats** right after Beat 3 (total **7, 8, or 9 beats**, ~145-210 words total, "
-        "~18-26 words per beat at normal conversational speed) so EVERY important detail is clearly explained without rushing or dropping facts!\n"
-        "3. MAKE IT INTERACTIVE THROUGHOUT (NOT JUST AT THE END):\n"
-        "   - Provide a punchy mid-reel 'interactive_hook' (3-6 uppercase words shown mid-video, e.g. 'GUESS THE NUMBER', "
-        "'PICK YOUR SIDE NOW', 'REAL OR FAKE?', 'RATE THIS 1-10', 'VERIFIED FACTS ONLY' for sensitive news).\n"
-        f"   - For the final beat, choose the best interactive closer 'mode' from: {modes_pipe}.\n"
-        "4. STRUCTURED VISUAL SCENES & CONCRETE RECEIPTS: Voiceover tells the clear human story; on-screen cards & "
-        "visual_scene pack crisp concrete receipts (real numbers, model/version IDs, platforms, dates, rollout limits) "
-        "so viewers pause to inspect. Assign each beat an 'emotion' (excited|explaining|pointing|amazed|skeptical|asking):\n"
+        "DYNAMICALLY INSERT **1 to 3 extra 'deep_dive' beats** right after Beat 3 (total **7, 8, or 9 beats**, ~140-200 words) "
+        "so EVERY important detail is clearly explained without dropping facts!\n"
+        "3. ENGINEER FOR DM SENDS (THE #1 NON-FOLLOWER SIGNAL) & INTERACTIVITY:\n"
+        "   - Provide a punchy mid-reel 'interactive_hook' (3-6 uppercase words shown mid-video, e.g. 'WAIT FOR THE TWIST', "
+        "'GUESS THE NUMBER', 'PICK YOUR SIDE NOW', 'SAVE FOR SPECS', 'VERIFIED FACTS ONLY' for sensitive news).\n"
+        "   - Provide a forwardable 'share_trigger' (3-6 uppercase words shown on the closer, e.g. 'SEND TO YOUR DEV FRIEND', "
+        "'SEND TO YOUR GROUP CHAT', 'SEND TO YOUR SQUAD', or 'SHARE WITH SOMEONE AFFECTED' for sensitive news).\n"
+        f"   - For the final beat, choose the best interactive closer 'mode' from: {modes_pipe}, and write a spoken closer that "
+        "naturally invites a DM share + quick comment vote!\n"
+        "4. STRUCTURED VISUAL SCENES & CONCRETE RECEIPTS: Voiceover tells the human story; on-screen cards & visual_scene "
+        "pack crisp concrete receipts (real numbers, model/version IDs, platforms, dates, rollout limits) so viewers pause & replay. "
+        "Assign each beat an 'emotion' (excited|explaining|pointing|amazed|skeptical|asking):\n"
         "   - Beat 2 can include visual_scene={type:'ui_simulation', app_title, toggle_label, toggle_on, status_before, status_after, summary} OR {type:'timeline_shift', before_label, before_text, now_label, now_text}\n"
         "   - The 'numbers' beat can include visual_scene={type:'animated_bar_chart', title, bars:[{label, display, pct (20-100), highlight}], footnote} whenever the article compares two real numbers!\n"
         "   - Visual card lines MUST be complete, crystal-clear phrases (NO mid-sentence '...' chops!).\n"
@@ -757,20 +768,22 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         "Return ONLY valid JSON matching this exact schema:\n"
         "{\n"
         f'  "delivery_style": "{styles_pipe}",\n'
+        '  "hook_badge": "2-4 uppercase 0-second flash tag words",\n'
+        '  "share_trigger": "3-6 uppercase DM-share CTA words",\n'
         '  "interactive_hook": "3-6 uppercase mid-reel viewer prompt",\n'
         '  "template": "studio_glass|bold_flash|cyber_hud|editorial_mag|swiss_brutalist|cinema_spotlight",\n'
         '  "audio_mood": "cyber_pulse|dark_tension|arcade_drive|clean_minimal|orbital_ambient",\n'
         '  "voice_vibe": "energetic_male|crisp_female|british_tech|hype_gaming",\n'
         '  "beats": [\n'
-        '    {"kind": "hook", "kicker": "1-3 uppercase words", "banner": "5-10 words with ==highlight==", "spoken": "14-20 style-matched opener words", "image_prompt": "scene 1"},\n'
-        '    {"kind": "setup", "kicker": "2-3 uppercase words", "chip_label": "2-3 words", "chip_text": "12-18 clear visual words", "spoken": "18-26 clear words explaining what happened", "image_prompt": "scene 2"},\n'
-        '    {"kind": "deep_dive", "kicker": "2-3 uppercase words", "title": "3-4 uppercase words", "bullets": ["clear point 1 (8-14 words)", "clear point 2 (8-14 words)", "clear point 3 (8-14 words)"], "spoken": "20-28 clear words explaining how it works & key details", "image_prompt": "scene 3"},\n'
+        '    {"kind": "hook", "kicker": "1-3 uppercase words", "banner": "5-9 high-tension words with ==highlight==", "spoken": "12-18 scroll-stopping curiosity-gap opener words", "image_prompt": "scene 1"},\n'
+        '    {"kind": "setup", "kicker": "2-3 uppercase words", "chip_label": "2-3 words", "chip_text": "12-18 clear visual words", "spoken": "16-24 clear words explaining what happened", "image_prompt": "scene 2"},\n'
+        '    {"kind": "deep_dive", "kicker": "2-3 uppercase words", "title": "3-4 uppercase words", "bullets": ["clear point 1 (8-14 words)", "clear point 2 (8-14 words)", "clear point 3 (8-14 words)"], "spoken": "18-26 clear words explaining how it works & key details", "image_prompt": "scene 3"},\n'
         '    // OPTIONAL: Add 1 to 3 MORE {"kind": "deep_dive", ...} beats here whenever the story has more important details, features, or architecture to explain!\n'
-        '    {"kind": "numbers", "kicker": "2-3 uppercase words", "stat": "short standout number e.g. $1B or 8 kHz", "stat_label": "2-4 uppercase words", "sub_fact": "10-16 clear words", "spoken": "18-26 clear words explaining the numbers/impact", "image_prompt": "scene N-2"},\n'
-        '    {"kind": "catch", "kicker": "2-3 uppercase words", "left_label": "2 words", "left_text": "10-15 clear words", "right_label": "2 words", "right_text": "10-15 clear words", "spoken": "18-26 clear words on real-world impact & catch", "image_prompt": "scene N-1"},\n'
-        f'    {{"kind": "interactive", "mode": "{modes_pipe}", "spoken": "12-18 engaging closing question words", "prompt_line": "3-5 uppercase words", "option_a": "1-3 words", "option_b": "1-3 words", "pause_title": "for pause_specs", "specs": [{{"k": "2 words", "v": "6-12 clear words"}}], "image_prompt": "scene N"}}\n'
+        '    {"kind": "numbers", "kicker": "2-3 uppercase words", "stat": "short standout number e.g. $1B or 8 kHz", "stat_label": "2-4 uppercase words", "sub_fact": "10-16 clear words", "spoken": "16-24 clear words explaining the numbers/impact", "image_prompt": "scene N-2"},\n'
+        '    {"kind": "catch", "kicker": "2-3 uppercase words", "left_label": "2 words", "left_text": "10-15 clear words", "right_label": "2 words", "right_text": "10-15 clear words", "spoken": "16-24 clear words on real-world impact & catch", "image_prompt": "scene N-1"},\n'
+        f'    {{"kind": "interactive", "mode": "{modes_pipe}", "spoken": "10-16 engaging DM-share + debate question words", "prompt_line": "3-5 uppercase words", "option_a": "1-3 words", "option_b": "1-3 words", "pause_title": "for pause_specs", "specs": [{{"k": "2 words", "v": "6-12 clear words"}}], "image_prompt": "scene N"}}\n'
         "  ],\n"
-        '  "ig_caption": "Clear, complete human Reels caption (Line 1 hook under 90 chars, 3 informative context paragraphs explaining the full story, engaging question, NO URLs/hashtags/@mentions)"\n'
+        '  "ig_caption": "2026 Instagram-SEO Reels caption (Line 1 scroll-stopping hook with natural searchable keywords under 88 chars, 2-3 punchy context paragraphs explaining the full story, natural DM-share + question closer, NO URLs/hashtags/@mentions)"\n'
         "}"
     )
 
@@ -894,6 +907,22 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
         if (raw_hook and len(raw_hook) >= 6 and not URL_RE.search(raw_hook))
         else str(fallback.get("interactive_hook") or profile["mid_prompts"][0])
     )
+    raw_badge = clean_line(raw.get("hook_badge") or "").upper()[:28]
+    hook_badge = (
+        "RUMOR / LEAK WATCH"
+        if is_rumor
+        else (
+            raw_badge
+            if (raw_badge and len(raw_badge) >= 4 and not URL_RE.search(raw_badge))
+            else str(fallback.get("hook_badge") or profile.get("hook_badge") or "WAIT FOR IT")
+        )
+    )
+    raw_share = clean_line(raw.get("share_trigger") or "").upper()[:38]
+    share_trigger = (
+        raw_share
+        if (raw_share and len(raw_share) >= 6 and not URL_RE.search(raw_share))
+        else str(fallback.get("share_trigger") or profile.get("share_trigger") or "SEND TO A FRIEND ✈️")
+    )
 
     template = str(raw.get("template") or "").strip().lower()
     if template not in REEL_TEMPLATES:
@@ -912,6 +941,8 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             **fallback,
             "delivery_style": delivery_style,
             "delivery_label": profile["label"],
+            "hook_badge": hook_badge,
+            "share_trigger": share_trigger,
             "interactive_hook": interactive_hook,
             "template": template,
             "audio_mood": mood,
@@ -1152,6 +1183,8 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
         "provider": str(raw.get("_provider") or "ai"),
         "delivery_style": delivery_style,
         "delivery_label": profile["label"],
+        "hook_badge": hook_badge,
+        "share_trigger": share_trigger,
         "interactive_hook": interactive_hook,
         "template": template,
         "audio_mood": mood,

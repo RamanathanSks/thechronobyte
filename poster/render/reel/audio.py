@@ -652,6 +652,15 @@ def synthesize_sfx_wav(
             if tap_t < duration - 0.25:
                 add_ui_click(tap_t, amp=0.22)
 
+        # 2.5-second pattern-interrupt micro-click synced to mid-beat camera punch-zooms.
+        if b_dur >= 3.6:
+            t_off = 2.4
+            while t_off < b_dur - 0.9:
+                pop_t = cut_t + t_off
+                if pop_t < duration - 0.35:
+                    add_ui_click(pop_t, amp=0.12)
+                t_off += 2.5
+
     # Final 0.55s: subtle loop riser into 0.0s.
     riser_start = max(0, int((duration - 0.55) * SAMPLE_RATE))
     lp = 0.0

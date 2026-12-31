@@ -50,7 +50,9 @@ Instagram's Graph API requires public HTTPS URLs for images and Reel videos. Res
 | --- | --- | --- |
 | `GEMINI_API_KEY` | *(empty)* | Gemini API key (sent via `x-goog-api-key` header, never in URLs). |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | Preferred Gemini text/JSON model (falls back to `gemini-2.5-flash-lite`). |
-| `GEMINI_IMAGE_MODEL` | `gemini-2.5-flash-image` | Preferred Gemini image model for companion slides/beats. |
+| `GEMINI_IMAGE_MODEL` | `gemini-nano-banana-2.1` | Preferred Google AI Studio image model via Interactions API (falls back to `gemini-3.1-flash-lite-image` & `gemini-nano-banana-3`, then Flux). |
+| `ENABLE_AI_VIDEO_BROLL` | `false` | Opt-in (`true`) to generate a 9:16 vertical AI B-roll clip via Google AI Studio (paid tier; keeps $0/month HyperFrames motion when `false`). |
+| `GEMINI_VIDEO_MODEL` | `gemini-omni-1.2-flash` | Google AI Studio video generation model used when `ENABLE_AI_VIDEO_BROLL=true`. |
 | `GROQ_API_KEY` | *(empty)* | Optional Groq API key (fallback LLM when Gemini is absent/rate-limited). |
 | `GROQ_MODEL` | `llama-3.3-70b-versatile` | Preferred Groq model for AI direction. |
 | `ENABLE_AI_IMAGES` | auto | `true`/`false` to fill slides/beats lacking distinct source photos with relatable AI visuals. |
@@ -62,7 +64,7 @@ Instagram's Graph API requires public HTTPS URLs for images and Reel videos. Res
 | Variable | Default | Description |
 | --- | --- | --- |
 | `CARD_RENDERER` | `auto` | `auto` (headless Chrome with Pillow fallback), `html`, or `pillow`. |
-| `CARD_STYLE` | *(empty)* | Force a specific carousel style (`pubity_flash`, `cinema_spotlight`, `verge_magazine`, `cyber_bento`, `swiss_brutalist`, `complex_highlight`, `social_breaking`). |
+| `CARD_STYLE` | *(empty)* | Force a specific carousel style (`pubity_flash`, `cinema_spotlight`, `verge_magazine`, `cyber_bento`, `swiss_brutalist`, `complex_highlight`, `social_breaking`, `liquid_glass_2026`, `zine_collage`). |
 | `ALLOW_REMOTE_FONTS` | `true` | `false` disables Google Fonts network stylesheet links (used in offline tests). |
 | `CHROME_BIN` | *(empty)* | Explicit path to Chrome/Chromium binary (auto-detected if omitted). |
 | `FFMPEG_BIN` | *(empty)* | Explicit path to FFmpeg binary (falls back to `imageio-ffmpeg`). |

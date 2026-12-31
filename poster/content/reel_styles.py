@@ -107,32 +107,36 @@ DELIVERY_PROFILES: dict[str, dict[str, Any]] = {
         "label": "Hot Buzz Flash",
         "tone": "Urgent, punchy, high-energy breaking-desk creator delivering hot trending news fast and clean.",
         "ai_voice_rules": (
-            "Open with an electric breaking-buzz hook that stops scrolling immediately. Keep sentences crisp, "
-            "high-momentum, and grounded in verified facts — zero fluff, big energy."
+            "Open mid-action in the first 2 seconds with a curiosity-gap breaking hook that stops scrolling immediately. "
+            "Tease the twist or standout stat early (open loop) so viewers watch to the end, keep sentences punchy and "
+            "grounded in verified facts — zero press-release fluff, high forwardability."
         ),
         "audio_moods": ("cyber_pulse", "arcade_drive"),
         "voice_vibes": ("energetic_male", "crisp_female"),
+        "hook_badge": "WAIT FOR THE CATCH",
+        "share_trigger": "SEND TO YOUR GROUP CHAT ✈️",
         "hook_templates": (
-            "Stop scrolling — {subj} just set the internet on fire, and here is what actually happened.",
-            "Breaking right now: {subj} just made a huge move everyone is talking about.",
+            "Wait — {subj} just quietly made a massive move, and almost nobody caught the real catch yet.",
+            "Stop scrolling — {subj} just set every timeline on fire, and wait until you hear the number behind it.",
+            "Everyone is talking about {subj} right now, but here is the part most people missed.",
         ),
-        "setup_leads": ("Here is the headline breakdown: ", "Here is what just went live: "),
-        "dive_leads": ("Three ripple effects to know: ", "Here is why timelines are blowing up: "),
-        "stat_leads": ("The number turning heads right now is {stat}. ", "Look at the scale: {stat}. "),
-        "catch_leads": ("Before the hype runs wild, here is the real catch. ", "Here is the twist nobody is mentioning yet. "),
+        "setup_leads": ("Here is what just went live: ", "Here is what actually happened: "),
+        "dive_leads": ("Three ripple effects hitting fast: ", "Here is why timelines are blowing up: "),
+        "stat_leads": ("Look at the number turning heads: {stat}. ", "Wait until you see this scale: {stat}. "),
+        "catch_leads": ("Hold on — before the hype runs wild, here is the real catch. ", "Here is the plot twist nobody is mentioning yet. "),
         "kickers": {
-            "setup": "BREAKING DOWN",
-            "deep_dive": "THE RIPPLE EFFECT",
-            "numbers": "VIRAL NUMBER",
-            "catch": "REALITY CHECK",
+            "setup": "WHAT JUST DROPPED",
+            "deep_dive": "WHY IT BLEW UP",
+            "numbers": "THE NUMBER",
+            "catch": "THE REAL CATCH",
         },
         "chip_label": "JUST DROPPED",
         "dive_title": "3 THINGS CHANGING FAST",
-        "contrast_labels": ("THE BUZZ", "THE CATCH"),
-        "mid_prompts": ("HOT TAKE LOADING 👇", "WAIT FOR THE TWIST ⚡", "WORTH THE BUZZ?"),
+        "contrast_labels": ("THE HYPE", "THE CATCH"),
+        "mid_prompts": ("WAIT FOR THE TWIST ⚡", "SEND THIS TO A FRIEND ✈️", "WORTH THE BUZZ? 👇"),
         "interactive_modes": ("vote", "this_or_that"),
         "vote_options": ("HUGE WIN 🔥", "OVERHYPED 🥱", "REAL SHIFT OR PURE NOISE?"),
-        "closer_spoken": "Hot take time — {a} or {b}? Drop your vote in the comments right now.",
+        "closer_spoken": "Send this to someone watching {subj} — and tell us below: {a} or {b}?",
     },
     "sensitive_serious": {
         "label": "Serious & Grounded Dispatch",
@@ -144,9 +148,11 @@ DELIVERY_PROFILES: dict[str, dict[str, Any]] = {
         ),
         "audio_moods": ("clean_minimal", "dark_tension"),
         "voice_vibes": ("british_tech", "crisp_female"),
+        "hook_badge": "HIGH-IMPACT UPDATE",
+        "share_trigger": "SHARE WITH SOMEONE AFFECTED",
         "hook_templates": (
             "An important update involving {subj} just came out, and the details directly affect everyday users.",
-            "Let's look closely at the verified facts behind today's serious {subj} development.",
+            "If you or someone you know relies on {subj}, here are the verified facts you need to know today.",
         ),
         "setup_leads": ("Here is what is officially confirmed. ", "Here is what happened and who is impacted. "),
         "dive_leads": ("The key verified details: ", "Here is what the record actually shows: "),
@@ -164,51 +170,56 @@ DELIVERY_PROFILES: dict[str, dict[str, Any]] = {
         "mid_prompts": ("VERIFIED FACTS ONLY", "READ THE FULL RECORD", "HIGH-IMPACT UPDATE"),
         "interactive_modes": ("pause_specs", "vote"),
         "vote_options": ("FAIR OUTCOME", "NOT ENOUGH", "DOES THIS GO FAR ENOUGH?"),
-        "closer_spoken": "What is your thoughtful take — {a} or {b}? Share your perspective below.",
+        "closer_spoken": "Share this with someone affected — and tell us your take: {a} or {b}?",
     },
     "casual_friend": {
         "label": "Casual Coffee-Chat Friend",
         "tone": "Warm, relaxed, relatable friend sharing a cool everyday tech update over coffee.",
         "ai_voice_rules": (
-            "Talk like a smart friend casually telling you something genuinely useful over coffee. "
-            "Keep phrasing effortless, relatable, and focused on everyday life — never stiff or corporate."
+            "Talk like a smart friend texting you something genuinely useful before anyone else noticed. "
+            "Open with a relatable everyday POV hook, keep phrasing effortless, and give people a reason to save or forward it."
         ),
         "audio_moods": ("clean_minimal", "orbital_ambient"),
         "voice_vibes": ("crisp_female", "energetic_male"),
+        "hook_badge": "SAVE THIS UPDATE",
+        "share_trigger": "SEND TO A FRIEND WHO USES THIS ✈️",
         "hook_templates": (
-            "Okay, quick update on {subj} that might actually make your week a little easier.",
-            "If you use {subj} every day, you are definitely going to notice this new change.",
+            "If you use {subj} every day, wait until you see what just quietly changed.",
+            "POV: You just caught this {subj} update before anyone in your group chat noticed.",
+            "Okay, quick {subj} update that might actually save you time this week.",
         ),
         "setup_leads": ("Basically, here is what changed. ", "In plain English, here is the update. "),
         "dive_leads": ("Here is what you will actually notice day to day: ", "The three nice touches here: "),
-        "stat_leads": ("One fun detail to put it in perspective — {stat}. ", "The neat number here is {stat}. "),
-        "catch_leads": ("Only small catch to keep on your radar: ", "One honest nitpick before you jump in: "),
+        "stat_leads": ("One wild detail to put it in perspective — {stat}. ", "Look at this standout number: {stat}. "),
+        "catch_leads": ("Only catch to keep on your radar before you try it: ", "One honest nitpick before you jump in: "),
         "kickers": {
             "setup": "THE QUICK GIST",
-            "deep_dive": "DAY-TO-DAY PERKS",
-            "numbers": "COOL DETAIL",
-            "catch": "HONEST NITPICK",
+            "deep_dive": "WHAT YOU'LL NOTICE",
+            "numbers": "STANDOUT DETAIL",
+            "catch": "HONEST CATCH",
         },
         "chip_label": "PLAIN ENGLISH",
         "dive_title": "WHAT YOU'LL NOTICE",
         "contrast_labels": ("NICE WIN", "SMALL CATCH"),
-        "mid_prompts": ("WOULD YOU USE THIS? 👀", "VIBE CHECK BELOW", "QUICK TECH CHAT"),
+        "mid_prompts": ("WOULD YOU USE THIS? 👀", "SAVE THIS FOR LATER 🔖", "SEND TO A FRIEND ✈️"),
         "interactive_modes": ("this_or_that", "rate_meter", "vote"),
         "vote_options": ("ACTUALLY NICE ✨", "WON'T NOTICE ✌️", "USING THIS OR IGNORING IT?"),
-        "closer_spoken": "Be honest — {a} or {b}? Let me know in the comments.",
+        "closer_spoken": "Send this to a friend who uses {subj} — be honest, {a} or {b}?",
     },
     "funny_playful": {
         "label": "Playful / Cheeky Roast",
         "tone": "Witty, lighthearted, lightly ironic tech commentary — playful humor while staying 100% factually accurate.",
         "ai_voice_rules": (
             "Deliver the verified facts with sharp, deadpan wit and playful timing — like a clever tech comedian "
-            "reacting to an absurd or cheeky industry moment. Keep every single fact 100% accurate; never fabricate jokes."
+            "reacting to an absurd or cheeky industry moment. Make it super forwardable to friends while keeping every fact 100% accurate."
         ),
         "audio_moods": ("arcade_drive", "clean_minimal"),
         "voice_vibes": ("energetic_male", "hype_gaming"),
+        "hook_badge": "NO WAY THIS IS REAL",
+        "share_trigger": "SEND TO YOUR MOST CHAOTIC FRIEND 😂",
         "hook_templates": (
-            "You cannot make this up — {subj} just gave tech Twitter its funniest headline of the week.",
-            "Wait, read that again — yes, {subj} actually did this, and it gets even wilder.",
+            "You cannot make this up — {subj} actually did this, and wait until you hear the number.",
+            "Wait, read that again — yes, {subj} really just pulled this off, and it gets even wilder.",
         ),
         "setup_leads": ("So here is what actually went down. ", "Believe it or not, here is the real story. "),
         "dive_leads": ("It somehow keeps getting funnier: ", "Wait until you hear these three details: "),
@@ -226,21 +237,23 @@ DELIVERY_PROFILES: dict[str, dict[str, Any]] = {
         "mid_prompts": ("RATE THIS CHAOS 1-10 😂", "WAIT FOR THE NUMBER 💀", "WHO APPROVED THIS?!"),
         "interactive_modes": ("rate_meter", "vote"),
         "vote_options": ("GENIUS 😂", "TOTAL CHAOS 💀", "RATE THIS MOVE BELOW"),
-        "closer_spoken": "Score this from one to ten — {a} or {b}? Drop your roast in the comments.",
+        "closer_spoken": "Send this to someone who needs a laugh — score it: {a} or {b}?",
     },
     "rumor_detective": {
         "label": "Investigative Leak Detective",
         "tone": "Sharp, curious noir-detective unpacking unconfirmed leaks with clear grain-of-salt skepticism.",
         "ai_voice_rules": (
             "Play the sharp investigative tech detective examining an unconfirmed leak/rumor. "
-            "Always explicitly flag 'RUMOR'/'LEAK' in Beat 1 and remind viewers it is unconfirmed in Beat 5. "
+            "Always explicitly flag 'RUMOR'/'LEAK' in Beat 1 and remind viewers it is unconfirmed in the catch beat. "
             "Treat every detail like a clue in a dossier, never as confirmed fact."
         ),
         "audio_moods": ("dark_tension", "cyber_pulse"),
         "voice_vibes": ("british_tech", "energetic_male"),
+        "hook_badge": "RUMOR / LEAK WATCH",
+        "share_trigger": "SEND TO YOUR TECH SPEC NERD 🕵️",
         "hook_templates": (
-            "Rumor alert — a fresh {subj} leak just surfaced, so grab a grain of salt and look at the clues.",
-            "Unconfirmed leak watch: whispers around {subj} just dropped, and something interesting is hiding inside.",
+            "Rumor alert — a wild {subj} leak just surfaced, so grab a grain of salt and look at clue number one.",
+            "Unconfirmed leak watch: whispers around {subj} just dropped, and one alleged detail changes everything.",
         ),
         "setup_leads": ("Here is what the leak claims right now. ", "According to the unconfirmed report: "),
         "dive_leads": ("Three clues standing out in this leak: ", "Putting the pieces on the board: "),
@@ -258,20 +271,22 @@ DELIVERY_PROFILES: dict[str, dict[str, Any]] = {
         "mid_prompts": ("REAL OR FAKE? DECIDE NOW 🕵️", "UNCONFIRMED LEAK FILE", "BUYING THIS RUMOR?"),
         "interactive_modes": ("real_or_fake", "vote"),
         "vote_options": ("BUYING IT 🕵️", "PURE CAP 💀", "REAL LEAK OR FAKE HYPE?"),
-        "closer_spoken": "Be the detective — {a} or {b}? Call real or fake in the comments.",
+        "closer_spoken": "Send this leak to a friend and call it — {a} or {b}?",
     },
     "versus_debate": {
         "label": "Rivalry / Versus Debate Desk",
         "tone": "Crisp sports-desk commentator framing a head-to-head tech rivalry and letting viewers pick a corner.",
         "ai_voice_rules": (
-            "Frame the story like a sharp head-to-head debate desk: spotlight the rivalry, contrast the strengths "
-            "and trade-offs cleanly, and invite viewers to pick their side in the comments."
+            "Frame the story like a heated, high-stakes head-to-head debate desk: open with the contrarian tension, "
+            "contrast the real winners and losers cleanly, and push viewers to pick a side and tag/DM a friend who disagrees."
         ),
         "audio_moods": ("cyber_pulse", "arcade_drive"),
         "voice_vibes": ("energetic_male", "british_tech"),
+        "hook_badge": "PICK YOUR SIDE ⚔️",
+        "share_trigger": "SEND TO SOMEONE ON THE OTHER TEAM ⚔️",
         "hook_templates": (
-            "Round one just started — {subj} just threw down a direct challenge, and the rivalry just heated up.",
-            "Pick a side right now, because {subj} just shook up one of tech's biggest matchups.",
+            "Hot take incoming — {subj} just threw a direct punch at its biggest rival, and pick your side now.",
+            "This rivalry just escalated fast — {subj} made a move that puts everyone else on notice.",
         ),
         "setup_leads": ("Here is the matchup on the table. ", "Here is what just shifted the rivalry. "),
         "dive_leads": ("Where this battle actually gets decided: ", "Three points separating the two sides: "),
@@ -289,19 +304,21 @@ DELIVERY_PROFILES: dict[str, dict[str, Any]] = {
         "mid_prompts": ("PICK YOUR SIDE NOW ⚔️", "WHO WINS THIS ROUND?", "DEBATE IN COMMENTS"),
         "interactive_modes": ("this_or_that", "vote"),
         "vote_options": ("TEAM CHALLENGER ⚡", "STICK WITH CLASSIC 🛡️", "WHO TAKES THIS ROUND?"),
-        "closer_spoken": "Pick your corner — {a} or {b}? Settle the debate below.",
+        "closer_spoken": "Send this to someone who disagrees — {a} or {b}? Settle it below.",
     },
     "hype_drop": {
         "label": "Premiere / Launch Hype Drop",
         "tone": "Electric keynote/trailer premiere energy celebrating a major hardware, phone, or gaming reveal.",
         "ai_voice_rules": (
-            "Capture the thrill of a flagship product launch or game reveal: crisp, cinematic, punchy highlights "
-            "that showcase the standout upgrade while still keeping Beat 5 honest about price or rollout limits."
+            "Capture the thrill of a flagship product launch or game reveal: open immediately on the jaw-dropping hook, "
+            "highlight the standout upgrade, and keep the catch honest about price or rollout limits so viewers trust and share it."
         ),
         "audio_moods": ("arcade_drive", "cyber_pulse"),
         "voice_vibes": ("hype_gaming", "energetic_male"),
+        "hook_badge": "JUST UNVEILED 🔥",
+        "share_trigger": "SEND TO YOUR SQUAD 🎮",
         "hook_templates": (
-            "It is finally here — {subj} just dropped a reveal that fans have been waiting on.",
+            "Do not blink — {subj} just dropped the reveal fans have been waiting on, and wait for the spec.",
             "First look alert: {subj} just pulled the curtain back on its biggest drop yet.",
         ),
         "setup_leads": ("Here is the headline reveal. ", "Here is what just took center stage. "),
@@ -317,23 +334,25 @@ DELIVERY_PROFILES: dict[str, dict[str, Any]] = {
         "chip_label": "JUST UNVEILED",
         "dive_title": "TOP 3 STANDOUTS",
         "contrast_labels": ("THE HYPE", "THE FINE PRINT"),
-        "mid_prompts": ("DAY ONE OR SKIP? 🔥", "CHECK THAT SPEC 👀", "HYPE METER CHECK"),
+        "mid_prompts": ("DAY ONE OR SKIP? 🔥", "CHECK THAT SPEC 👀", "SEND TO YOUR SQUAD ✈️"),
         "interactive_modes": ("vote", "rate_meter"),
         "vote_options": ("DAY ONE 🔥", "WAIT & SEE 👀", "PRE-ORDERING OR PASSING?"),
-        "closer_spoken": "Final verdict — {a} or {b}? Drop your hype score below.",
+        "closer_spoken": "Send this to your squad — final verdict: {a} or {b}?",
     },
     "deep_lab_nerdy": {
         "label": "Deep Lab / Engineering Breakdown",
         "tone": "Smart, curious hardware & systems engineer showing the clever engineering trick under the hood.",
         "ai_voice_rules": (
-            "Explain the engineering or benchmark breakthrough like a sharp hardware lab host: highlight the real "
-            "numbers, the bottleneck it solves, and the thermal/power/practical trade-off clearly without jargon soup."
+            "Explain the engineering or benchmark breakthrough like a sharp hardware lab host: open with the shocking "
+            "performance gap or clever trick, prove it with real specs, and make it save-worthy for builders and hardware fans."
         ),
         "audio_moods": ("cyber_pulse", "clean_minimal"),
         "voice_vibes": ("british_tech", "crisp_female"),
+        "hook_badge": "SAVE THESE SPECS ⚙️",
+        "share_trigger": "SEND TO YOUR HARDWARE NERD ✈️",
         "hook_templates": (
-            "Look under the hood — {subj} just pulled off a seriously clever engineering move.",
-            "Hardware nerds, pause everything — {subj} just posted numbers worth examining up close.",
+            "Hardware nerds, stop everything — {subj} just posted a result that breaks the usual rulebook.",
+            "Look under the hood — {subj} just pulled off a seriously clever engineering trick.",
         ),
         "setup_leads": ("Here is the technical shift in plain terms. ", "Here is what changed under the hood. "),
         "dive_leads": ("Three engineering levers driving this: ", "Breaking down the architecture step by step: "),
@@ -348,23 +367,25 @@ DELIVERY_PROFILES: dict[str, dict[str, Any]] = {
         "chip_label": "LAB BRIEF",
         "dive_title": "HOW THE TECH WORKS",
         "contrast_labels": ("THE GAIN", "THE BOTTLENECK"),
-        "mid_prompts": ("GUESS THE BENCHMARK 📊", "PAUSE FOR SPECS ⚙️", "LAB TELEMETRY"),
+        "mid_prompts": ("GUESS THE BENCHMARK 📊", "SAVE FOR SPECS 🔖", "LAB TELEMETRY ⚙️"),
         "interactive_modes": ("pause_specs", "predict_poll", "vote"),
         "vote_options": ("REAL LEAP ⚙️", "SPEC SHEET FLEX 📉", "REAL UPGRADE OR BENCHMARK NOISE?"),
-        "closer_spoken": "Lab verdict — {a} or {b}? Tell us if these specs actually matter to you.",
+        "closer_spoken": "Save this spec sheet and call it — {a} or {b}?",
     },
     "future_moonshot": {
         "label": "Future / Sci-Fi Moonshot",
         "tone": "Wonder-filled, forward-looking science & frontier-tech storyteller bridging today's breakthrough to tomorrow.",
         "ai_voice_rules": (
-            "Tell the story with genuine scientific awe and clarity — connect today's verified milestone in space, "
-            "robotics, or frontier research to what it unlocks years from now, while staying honest about timelines."
+            "Tell the story with genuine scientific awe and high-retention pacing — open with a 'this sounds like 2035' "
+            "curiosity hook, connect the verified milestone to everyday life, and stay honest about real timelines."
         ),
         "audio_moods": ("orbital_ambient", "clean_minimal"),
         "voice_vibes": ("crisp_female", "british_tech"),
+        "hook_badge": "FUTURE JUST HIT 🚀",
+        "share_trigger": "SEND TO SOMEONE WHO LOVES SCI-FI 🚀",
         "hook_templates": (
-            "Picture five years from now — {subj} just moved a wild sci-fi idea one step closer to reality.",
-            "This feels like a page out of science fiction, yet {subj} just made it official.",
+            "This sounds like 2035, yet {subj} just made it real today — wait until you see how.",
+            "We might actually be living in the sci-fi timeline — {subj} just crossed a wild milestone.",
         ),
         "setup_leads": ("Here is the breakthrough that just happened. ", "Here is the milestone on the table today. "),
         "dive_leads": ("Three signals of where this leads next: ", "Why researchers are paying close attention: "),
@@ -379,23 +400,25 @@ DELIVERY_PROFILES: dict[str, dict[str, Any]] = {
         "chip_label": "NEXT FRONTIER",
         "dive_title": "ROAD TO THE FUTURE",
         "contrast_labels": ("THE VISION", "THE HURDLE"),
-        "mid_prompts": ("PREDICT THE TIMELINE 🚀", "SCI-FI BECOMING REAL", "WILL THIS WORK?"),
+        "mid_prompts": ("PREDICT THE TIMELINE 🚀", "SCI-FI BECOMING REAL", "SEND TO A SPACE FAN ✈️"),
         "interactive_modes": ("predict_poll", "vote"),
         "vote_options": ("SOONER THAN WE THINK 🚀", "YEARS AWAY ⏳", "REALITY SOON OR DECADE AWAY?"),
-        "closer_spoken": "Make your prediction — {a} or {b}? Lock in your guess below.",
+        "closer_spoken": "Send this to a sci-fi fan and lock in your guess — {a} or {b}?",
     },
     "builder_hacker": {
         "label": "Indie Builder / Dev Ship",
         "tone": "Pragmatic, sharp developer-to-developer breakdown focused on workflow speed, openness, and shipping.",
         "ai_voice_rules": (
-            "Speak like a sharp indie developer sharing a killer tool or release with fellow builders. "
-            "Focus on what workflow pain it fixes, real capabilities, and any licensing/integration gotchas."
+            "Speak like a sharp indie developer DMing a killer open-source drop to a coding friend. "
+            "Lead with the workflow pain it kills, show real numbers/architecture, and make developers hit Save immediately."
         ),
         "audio_moods": ("cyber_pulse", "clean_minimal"),
         "voice_vibes": ("energetic_male", "crisp_female"),
+        "hook_badge": "BOOKMARK THIS REPO 💻",
+        "share_trigger": "SEND TO YOUR DEV FRIEND 💻",
         "hook_templates": (
-            "Builders and devs, look up — {subj} just shipped something you can actually use in your stack.",
-            "New drop for developers: {subj} just released an update that changes how you build.",
+            "Devs, save this right now — {subj} just shipped something blowing up GitHub and engineering feeds.",
+            "Stop paying for bloated workflows — {subj} just dropped a release builders are rushing to try.",
         ),
         "setup_leads": ("Here is what just shipped. ", "Here is the workflow upgrade in one line. "),
         "dive_leads": ("Three features devs actually care about: ", "What you get out of the box: "),
@@ -410,10 +433,10 @@ DELIVERY_PROFILES: dict[str, dict[str, Any]] = {
         "chip_label": "DEV RELEASE",
         "dive_title": "3 BUILDER WINS",
         "contrast_labels": ("SHIP IT", "WATCH OUT"),
-        "mid_prompts": ("ADDING TO YOUR STACK? 💻", "DEV CHECKPOINT ⚡", "SHIP OR SKIP?"),
+        "mid_prompts": ("SAVE FOR YOUR STACK 🔖", "SEND TO A DEV FRIEND 💻", "SHIP OR SKIP? ⚡"),
         "interactive_modes": ("this_or_that", "pause_specs", "vote"),
         "vote_options": ("SHIPPING IT 💻", "PASSING FOR NOW ⏭️", "ADDING THIS TO YOUR STACK?"),
-        "closer_spoken": "Devs, what is the call — {a} or {b}? Drop your stack take below.",
+        "closer_spoken": "Send this to your dev friend and vote — {a} or {b}?",
     },
 }
 

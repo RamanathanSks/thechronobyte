@@ -1011,3 +1011,131 @@ html, body {
   font-size: 28px;
   line-height: 1.4;
 }
+
+/* 2026 Viral Carousel Styles: Apple Liquid Glass & Tactile Zine Collage */
+.cover-liquid .bg-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.cover-liquid .scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: linear-gradient(180deg, rgba(6, 9, 18, 0.28) 0%, rgba(6, 9, 18, 0.38) 45%, rgba(6, 9, 18, 0.88) 100%);
+}
+.cover-liquid .liquid-glass-panel {
+  position: absolute;
+  left: 44px;
+  right: 44px;
+  bottom: 108px;
+  z-index: 15;
+  padding: 40px 42px;
+  border-radius: 34px;
+  background: rgba(14, 19, 32, 0.56);
+  backdrop-filter: blur(32px) saturate(165%);
+  -webkit-backdrop-filter: blur(32px) saturate(165%);
+  border: 1.5px solid rgba(255, 255, 255, 0.26);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+.cover-liquid .liquid-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--pop);
+  margin-bottom: 14px;
+}
+.cover-liquid h1 {
+  font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+  font-weight: 800;
+  line-height: 1.06;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+}
+.cover-liquid .subline {
+  margin-top: 18px;
+  font-size: 24px;
+  line-height: 1.38;
+  color: rgba(241, 245, 249, 0.84);
+}
+
+.cover-zine {
+  background: #f5efe2;
+  color: #111216;
+  background-image: radial-gradient(rgba(17, 18, 22, 0.14) 2px, transparent 2px);
+  background-size: 24px 24px;
+}
+.cover-zine .zine-tape-strip {
+  position: absolute;
+  top: 98px;
+  right: -70px;
+  width: 340px;
+  height: 44px;
+  background: rgba(var(--pop-rgb), 0.34);
+  border: 2px solid rgba(17, 18, 22, 0.24);
+  transform: rotate(11deg);
+  z-index: 6;
+}
+.cover-zine .zine-frame {
+  margin: 122px 52px 0 52px;
+  height: 550px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 4px solid #111216;
+  box-shadow: 12px 12px 0 #111216;
+  position: relative;
+  z-index: 10;
+  transform: rotate(-1.1deg);
+}
+.cover-zine .zine-copy {
+  padding: 40px 54px 96px 54px;
+  position: relative;
+  z-index: 12;
+}
+.cover-zine h1 {
+  font-family: 'Anton', 'Space Grotesk', sans-serif;
+  font-weight: 900;
+  line-height: 1.02;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: #111216;
+}
+.cover-zine .subline {
+  margin-top: 18px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: rgba(17, 18, 22, 0.78);
+}
+.hl-zine {
+  background: var(--pop);
+  color: var(--on-pop);
+  padding: 2px 14px 4px 14px;
+  box-shadow: 6px 6px 0 #111216;
+  display: inline-block;
+  transform: rotate(-1.2deg);
+}
+
+/* Closer Save & DM-Share CTA Pill (2026 Sends-per-Reach + Saves Signal) */
+.closer-share-cta {
+  margin-top: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 15px 30px;
+  border-radius: 999px;
+  background: rgba(var(--pop-rgb), 0.18);
+  border: 2px solid var(--pop);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: #ffffff;
+}
+.inner-light .closer-share-cta {
+  background: rgba(var(--pop-rgb), 0.22);
+  color: #111216;
+}
+
