@@ -407,7 +407,9 @@ def _publish_instagram(bundle: StoryBundle, options: RunOptions, check_limits: b
                 LOGGER.info("Posted successfully to Instagram Reels (media ID: %s).", ig_id)
                 return f"Published 45s Reel (media ID `{ig_id}`)", True
             except ReelRenderError as render_err:
-                # Safe fallback: Meta was never contacted yet, so switching to carousel cannot double-post.
+                if parse_bool_env("ALLOW_IG_CAROUSEL_FALLBACK", "false") != "true":
+                    raise
+                # Optional fallback when explicitly enabled: Meta was never contacted yet.
                 LOGGER.warning(
                     "Instagram Reel rendering failed before upload (%s); falling back to visual carousel.",
                     render_err,

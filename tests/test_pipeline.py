@@ -702,6 +702,7 @@ class DailyPipelineTests(unittest.TestCase):
     def test_main_dry_run_previews_both_and_live_isolates_failures_without_leaks(self):
         os.environ["DRY_RUN"] = "true"
         os.environ["ENABLE_INSTAGRAM"] = "true"
+        os.environ["IG_POST_FORMAT"] = "carousel"
         with (
             patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic),
             patch.object(pipeline, "publish_thread") as pub_t,
@@ -737,6 +738,7 @@ class DailyPipelineTests(unittest.TestCase):
                 "DRY_RUN": "true",
                 "ENABLE_THREADS": "true",
                 "ENABLE_INSTAGRAM": "true",
+                "IG_POST_FORMAT": "carousel",
                 "THREADS_USER_ID": "12345",
                 "THREADS_ACCESS_TOKEN": "top-secret-threads",
                 "IG_USER_ID": "67890",
@@ -1073,6 +1075,7 @@ class DailyPipelineTests(unittest.TestCase):
                 "DRY_RUN": "false",
                 "ENABLE_THREADS": "true",
                 "ENABLE_INSTAGRAM": "true",
+                "IG_POST_FORMAT": "carousel",
                 "CHECK_META_LIMITS": "true",
                 "MIN_POST_INTERVAL_HOURS": "6",
                 "GITHUB_STEP_SUMMARY": str(summary_file),
@@ -1303,6 +1306,23 @@ class DailyPipelineTests(unittest.TestCase):
             "IG_POST_FORMAT": "reel",
             "CHECK_META_LIMITS": "false",
         })
+        # Default Reels-only mode: a Reel render error must NOT publish an Instagram carousel post.
+        with (
+            patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic),
+            patch.object(
+                pipeline,
+                "publish_instagram_reel",
+                side_effect=pipeline.ReelRenderError("Local Reel render failed before upload: ffmpeg boom"),
+            ) as pub_reel_default,
+            patch.object(pipeline, "publish_instagram_card", return_value="ig-fallback-carousel") as pub_card_default,
+        ):
+            rc_default = cli.main([])
+        self.assertEqual(rc_default, 1)
+        pub_reel_default.assert_called_once()
+        pub_card_default.assert_not_called()
+
+        # Opt-in ALLOW_IG_CAROUSEL_FALLBACK=true still allows safe pre-upload fallback if requested.
+        os.environ["ALLOW_IG_CAROUSEL_FALLBACK"] = "true"
         with (
             patch.object(pipeline, "get_topic_of_the_day", return_value=self.topic),
             patch.object(

@@ -54,8 +54,8 @@ def log_pipeline_config(
             else (f"Groq ({resolve_groq_model()})" if groq_enabled else "local viral storyboard (no AI key)")
         )
     )
-    raw_fmt = os.getenv("IG_POST_FORMAT", "carousel").strip().lower() or "carousel"
-    fmt_label = f"{ig_format} ({raw_fmt})" if raw_fmt == "alternate" else ig_format
+    raw_fmt = os.getenv("IG_POST_FORMAT", "reel").strip().lower() or "reel"
+    fmt_label = f"{ig_format} (reels-only)" if raw_fmt in {"alternate", "auto"} else ig_format
     gh_actions = os.getenv("GITHUB_ACTIONS", "").lower() == "true"
     LOGGER.info(
         "[0/6 Config] mode=%s | Threads=%s (creds=%s) | Instagram=%s (fmt=%s, creds=%s) | "
