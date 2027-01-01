@@ -5,7 +5,7 @@ Every environment variable the app reads is documented in docs/CONFIGURATION.md.
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime
 
 HTTP_TIMEOUT = (5, 20)  # Connect and read timeouts, in seconds.
 PUBLISH_HTTP_TIMEOUT = (10, 60)  # Meta publish endpoints frequently take 20-40s.
@@ -89,14 +89,14 @@ def should_allow_network_tts() -> bool:
 
 
 def resolve_ig_post_format(now: datetime | None = None) -> str:
-    """Resolve Instagram format: 'carousel', 'reel', or 'alternate' (morning carousel / evening 45s Reel)."""
-    raw = os.getenv("IG_POST_FORMAT", "carousel").strip().lower() or "carousel"
-    if raw in {"carousel", "reel"}:
-        return raw
-    if raw == "alternate":
-        utc_now = now or datetime.now(timezone.utc)
-        return "carousel" if utc_now.hour < 12 else "reel"
-    raise ValueError("IG_POST_FORMAT must be 'carousel', 'reel', or 'alternate'.")
+    """Resolve Instagram format: Reels-only ('reel') by default and for scheduled 'alternate'/'auto' runs."""
+    del now  # Scheduled runs now publish Instagram Reels exclusively (no morning carousel).
+    raw = os.getenv("IG_POST_FORMAT", "reel").strip().lower() or "reel"
+    if raw in {"reel", "alternate", "auto"}:
+        return "reel"
+    if raw == "carousel":
+        return "carousel"
+    raise ValueError("IG_POST_FORMAT must be 'reel', 'carousel', or 'alternate'.")
 
 
 def should_check_meta_limits() -> bool:

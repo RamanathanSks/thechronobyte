@@ -9,7 +9,8 @@ All runtime behavior is controlled via environment variables (see `.env.example`
 | `DRY_RUN` | `true` | `true` previews locally without calling Threads/Instagram publish APIs; `false` publishes live. |
 | `ENABLE_THREADS` | `true` | Enable/disable Threads post generation and publishing. |
 | `ENABLE_INSTAGRAM` | `false` | Enable/disable Instagram carousel/Reel rendering and publishing. |
-| `IG_POST_FORMAT` | `carousel` | `carousel`, `reel`, or `alternate` (UTC `< 12:00` = carousel, UTC `>= 12:00` = dynamic 45–75s Reel). |
+| `IG_POST_FORMAT` | `reel` | Instagram is **Reels-only** by default (unset, `reel`, `auto`, and `alternate` all publish dynamic Reels on every run). Set `carousel` explicitly only for local carousel previews. |
+| `ALLOW_IG_CAROUSEL_FALLBACK` | `false` | When `false` (default), a Reel render failure never falls back to posting an Instagram carousel. |
 | `MAX_CAROUSEL_SLIDES` | `10` | Maximum Instagram carousel slides (`2`–`10`); slides scale dynamically to fit all key facts without cutting content. |
 | `MAX_NEWS_AGE_HOURS` | `72` | Story freshness window (`1`–`168`). |
 | `STRICT_SOURCE_MODE` | `true` | `true` preserves publisher wording with zero LLM rewriting; `false` enables Gemini/Groq Creative Director. |

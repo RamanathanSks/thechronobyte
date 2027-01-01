@@ -311,7 +311,7 @@ class ReelsPipelineTests(unittest.TestCase):
 
     def test_ig_format_alternation_and_reel_caption(self):
         os.environ.pop("IG_POST_FORMAT", None)
-        self.assertEqual(config.resolve_ig_post_format(), "carousel")
+        self.assertEqual(config.resolve_ig_post_format(), "reel")
 
         os.environ["IG_POST_FORMAT"] = "reel"
         self.assertEqual(config.resolve_ig_post_format(), "reel")
@@ -319,8 +319,11 @@ class ReelsPipelineTests(unittest.TestCase):
         os.environ["IG_POST_FORMAT"] = "alternate"
         morning = datetime(2026, 12, 16, 3, 17, tzinfo=timezone.utc)
         evening = datetime(2026, 12, 16, 15, 17, tzinfo=timezone.utc)
-        self.assertEqual(config.resolve_ig_post_format(now=morning), "carousel")
+        self.assertEqual(config.resolve_ig_post_format(now=morning), "reel")
         self.assertEqual(config.resolve_ig_post_format(now=evening), "reel")
+
+        os.environ["IG_POST_FORMAT"] = "carousel"
+        self.assertEqual(config.resolve_ig_post_format(), "carousel")
 
         os.environ["IG_POST_FORMAT"] = "stories"
         with self.assertRaises(ValueError):

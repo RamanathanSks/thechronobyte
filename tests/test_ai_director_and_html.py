@@ -196,6 +196,7 @@ class AIDirectorAndHtmlRendererTests(unittest.TestCase):
             "DRY_RUN": "true",
             "ENABLE_THREADS": "true",
             "ENABLE_INSTAGRAM": "true",
+            "IG_POST_FORMAT": "carousel",
             "STRICT_SOURCE_MODE": "false",
             "GEMINI_API_KEY": "super-secret-gemini-key",
             "CARD_RENDERER": "pillow",
