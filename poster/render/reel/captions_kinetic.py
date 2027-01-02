@@ -164,6 +164,26 @@ def render_captions_markup(phrases: list[dict[str, Any]], caption_mode: str) -> 
                         f'  <span class="fig-handle sq br"></span>'
                         f"</span>"
                     )
+                if caption_mode == "studio_grid_flip":
+                    return (
+                        f'<span class="cap-w cap-studio-box" id="{w["id"]}">'
+                        f'  <span class="studio-handle tl"></span>'
+                        f'  <span class="fig-txt">{esc}</span>'
+                        f'  <span class="studio-handle br"></span>'
+                        f"</span>"
+                    )
+                if caption_mode == "glass_blue_flip":
+                    return (
+                        f'<span class="cap-w cap-glass-blue-box" id="{w["id"]}">'
+                        f'  <span class="gb-handle tl"></span>'
+                        f'  <span class="gb-handle tr"></span>'
+                        f'  <span class="fig-txt">{esc}</span>'
+                        f'  <span class="gb-handle bl"></span>'
+                        f'  <span class="gb-handle br"></span>'
+                        f"</span>"
+                    )
+                if caption_mode == "amber_word_top":
+                    return f'<span class="cap-w cap-amber-hi" id="{w["id"]}">{esc}</span>'
                 if caption_mode == "figma_top":
                     return (
                         f'<span class="cap-w cap-box" id="{w["id"]}">'
@@ -215,6 +235,8 @@ KINETIC_CAPTIONS_CSS = """
     z-index: 95;
     pointer-events: none;
   }
+  .cap-mode-studio_grid_flip, .cap-mode-glass_blue_flip { top: 204px; height: 210px; }
+  .cap-mode-amber_word_top { top: 184px; height: 190px; }
   .cap-mode-figma_motion_dark, .cap-mode-figma_motion_editorial { top: 192px; height: 210px; }
   .cap-mode-figma_top, .cap-mode-hud_top, .cap-mode-liquid_glass_pill { top: 210px; }
   .cap-mode-paper_ink, .cap-mode-zine_marker { top: 195px; }
@@ -390,5 +412,103 @@ KINETIC_CAPTIONS_CSS = """
     padding: 3px 16px 5px 16px;
     transform: rotate(-1.8deg);
     box-shadow: 6px 6px 0 #0f1116;
+  }
+
+  /* Mode 9: Reference Studio Grid Dual-Polarity Flip (clean sentence-case grotesque + coral-terracotta 2-circle handle box) */
+  .cap-mode-studio_grid_flip {
+    --cap-ink: #f8fafc;
+    --cap-dim: #7b8290;
+    --cap-accent: #d96b43;
+    --cap-box-bg: rgba(217, 107, 67, 0.13);
+    --cap-handle-bg: #0b0b0d;
+    --cap-shadow: 0 8px 26px rgba(0, 0, 0, 0.72);
+  }
+  .cap-mode-studio_grid_flip .cap-w {
+    font-family: 'Inter', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.03em;
+  }
+  .cap-mode-studio_grid_flip .cap-dim {
+    font-weight: 500;
+    color: var(--cap-dim);
+  }
+  .cap-mode-studio_grid_flip .cap-bold {
+    font-weight: 750;
+    color: var(--cap-ink);
+    text-shadow: var(--cap-shadow);
+  }
+  .cap-mode-studio_grid_flip .cap-studio-box {
+    position: relative;
+    font-weight: 800;
+    color: var(--cap-ink);
+    padding: 4px 16px 7px 16px;
+    border: 2.4px solid var(--cap-accent);
+    background: var(--cap-box-bg);
+    box-shadow: 0 0 24px rgba(217, 107, 67, 0.18);
+  }
+  .cap-mode-studio_grid_flip .studio-handle {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--cap-handle-bg);
+    border: 2.4px solid var(--cap-accent);
+  }
+  .cap-mode-studio_grid_flip .studio-handle.tl { top: -7px; left: -7px; }
+  .cap-mode-studio_grid_flip .studio-handle.br { bottom: -7px; right: -7px; }
+
+  /* Mode 10: Liquid-Glass Electric Blue Dual-Polarity Flip (4 circular corner handles) */
+  .cap-mode-glass_blue_flip {
+    --cap-ink: #f8fafc;
+    --cap-dim: #8a92a1;
+    --cap-accent: #3b82f6;
+    --cap-box-bg: rgba(59, 130, 246, 0.14);
+    --cap-handle-bg: #090b0e;
+    --cap-shadow: 0 8px 26px rgba(0, 0, 0, 0.72);
+  }
+  .cap-mode-glass_blue_flip .cap-w {
+    font-family: 'Inter', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.03em;
+  }
+  .cap-mode-glass_blue_flip .cap-dim { font-weight: 500; color: var(--cap-dim); }
+  .cap-mode-glass_blue_flip .cap-bold { font-weight: 780; color: var(--cap-ink); text-shadow: var(--cap-shadow); }
+  .cap-mode-glass_blue_flip .cap-glass-blue-box {
+    position: relative;
+    font-weight: 820;
+    color: var(--cap-ink);
+    padding: 4px 16px 7px 16px;
+    border: 2.4px solid var(--cap-accent);
+    background: var(--cap-box-bg);
+    box-shadow: 0 0 26px rgba(59, 130, 246, 0.22);
+  }
+  .cap-mode-glass_blue_flip .gb-handle {
+    position: absolute;
+    width: 11px; height: 11px; border-radius: 50%;
+    background: var(--cap-handle-bg);
+    border: 2.4px solid var(--cap-accent);
+  }
+  .cap-mode-glass_blue_flip .gb-handle.tl { top: -6px; left: -6px; }
+  .cap-mode-glass_blue_flip .gb-handle.tr { top: -6px; right: -6px; }
+  .cap-mode-glass_blue_flip .gb-handle.bl { bottom: -6px; left: -6px; }
+  .cap-mode-glass_blue_flip .gb-handle.br { bottom: -6px; right: -6px; }
+
+  /* Mode 11: Clean Box-Free GitHub Showcase Header Captions (warm Rust/amber keyword shift) */
+  .cap-mode-amber_word_top .cap-w {
+    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.03em;
+  }
+  .cap-mode-amber_word_top .cap-dim {
+    font-weight: 650;
+    color: rgba(243, 244, 246, 0.78);
+    text-shadow: 0 4px 18px rgba(0, 0, 0, 0.65);
+  }
+  .cap-mode-amber_word_top .cap-bold {
+    font-weight: 820;
+    color: #f9fafb;
+    text-shadow: 0 6px 22px rgba(0, 0, 0, 0.72);
+  }
+  .cap-mode-amber_word_top .cap-amber-hi {
+    font-weight: 880;
+    color: #e8843c;
+    text-shadow: 0 0 28px rgba(232, 132, 60, 0.42), 0 6px 20px rgba(0, 0, 0, 0.75);
   }
 """

@@ -26,7 +26,6 @@ from poster.render.reel.audio import SAMPLE_RATE, find_ffmpeg_binary, verify_mp4
 from poster.render.reel.hyperframes_builder import (
     build_hyperframes_project,
     find_hyperframes_studio_dir,
-    pick_cinema_style,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -165,13 +164,12 @@ def render_hyperframes_reel(
     word_timings = list(audio_info["word_timings"])
     beats = list(script.get("beats") or [])[: len(beat_windows)]
     template = str(script.get("template") or "studio_glass").strip().lower()
-    cinema_style = pick_cinema_style(topic, script)
 
-    # 1) Build self-contained HyperFrames 3D device composition project directory.
+    # 1) Build self-contained HyperFrames composition project directory (AI Creative Director primary).
     proj_dir = work_dir / "hf_project"
     proj_dir.mkdir(parents=True, exist_ok=True)
     beat_files = _save_beat_media_assets(unique_slots, len(beats), proj_dir)
-    build_hyperframes_project(
+    index_path = build_hyperframes_project(
         proj_dir,
         topic=topic,
         reel_script=script,
@@ -184,6 +182,8 @@ def render_hyperframes_reel(
         handle=handle,
         allow_remote_fonts=allow_remote_fonts,
     )
+    is_ai_directed = '"aiDirected": true' in index_path.read_text(encoding="utf-8", errors="ignore")
+    cinema_style = "ai_director" if is_ai_directed else "dynamic"
 
     # 2) Run HyperFrames headless deterministic frame renderer -> raw_video.mp4.
     raw_video_mp4 = work_dir / "hf_raw_video.mp4"
@@ -233,6 +233,31 @@ def render_hyperframes_reel(
         quality,
     )
     hf_res = subprocess.run(hf_cmd, cwd=str(proj_dir), env=env, capture_output=True, text=True, timeout=360)
+    if (hf_res.returncode != 0 or not raw_video_mp4.is_file()) and is_ai_directed:
+        tail = (hf_res.stderr or hf_res.stdout or "")[-300:]
+        LOGGER.warning(
+            "[4/6 Reel] AI-directed HyperFrames render failed (rc=%s: %s); retrying once with procedural dynamic engine...",
+            hf_res.returncode,
+            tail.replace("\n", " "),
+        )
+        raw_video_mp4.unlink(missing_ok=True)
+        build_hyperframes_project(
+            proj_dir,
+            topic=topic,
+            reel_script=script,
+            palette=palette,
+            beat_windows=beat_windows,
+            word_timings=word_timings,
+            total_duration=total_dur,
+            beat_image_files=beat_files,
+            studio_dir=studio,
+            handle=handle,
+            allow_remote_fonts=allow_remote_fonts,
+            force_procedural=True,
+        )
+        cinema_style = "dynamic"
+        hf_res = subprocess.run(hf_cmd, cwd=str(proj_dir), env=env, capture_output=True, text=True, timeout=360)
+
     if hf_res.returncode != 0 or not raw_video_mp4.is_file():
         tail = (hf_res.stderr or hf_res.stdout or "")[-600:]
         raise RuntimeError(f"HyperFrames render failed (rc={hf_res.returncode}): {tail}")

@@ -1,11 +1,15 @@
-"""Orchestrate Chrono Byte's unified Motion-UI HyperFrames + GSAP Reel engine ($0/month).
+"""Orchestrate Chrono Byte's AI-Directed HyperFrames + GSAP Reel engine ($0/month).
 
-Default routing across all Chrono Byte stories:
-  - Policy / Rumors / Lawsuits / Investigations -> `motion_ui_editorial` (warm ivory paper + single crimson/terracotta accent)
-  - AI / Dev / Hardware / Gaming / Mobile / Space -> `motion_ui_dark` (deep obsidian void + single category accent)
+Primary engine (`ai_director`):
+  - Gemini / Groq acts as a live Motion Graphics Creative Director and authors
+    100% bespoke HTML5 + CSS3 + Inline SVG + GSAP 3.12 compositions per story
+    tailored to its exact TTS beat timestamps (`poster.render.reel.ai_director_hf`).
 
-Legacy specialty worlds (`cinema_trailer_3d`, `paper_docu_vox`, `neon_hud_hardware`,
-`apple_keynote_3d`, `kinetic_phone_glow`) remain available via `REEL_CINEMA_STYLE` env override.
+Automatic offline / emergency fallback (`dynamic`):
+  - Procedural composer (`poster.render.reel.composer`) kicks in automatically
+    when running offline (`STRICT_SOURCE_MODE=true` or no AI keys), when forced
+    via `REEL_CINEMA_STYLE=dynamic`, or if an AI-authored composition fails
+    validation or HyperFrames rendering.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from urllib.parse import urlparse
 from poster.news.topics import story_category_key
 from poster.render.carousel.html import GOOGLE_FONTS_LINK
 from poster.render.palette import derive_css_tokens
+from poster.render.reel.ai_director_hf import direct_ai_hyperframes_world
 from poster.render.reel.captions_kinetic import (
     KINETIC_CAPTIONS_CSS,
     group_kinetic_phrases,
@@ -29,13 +34,14 @@ from poster.render.reel.captions_kinetic import (
 )
 from poster.render.reel.composer import build_dynamic_world_bundle
 from poster.render.reel.hud import REEL_HEIGHT, REEL_WIDTH
-from poster.render.reel.worlds import CINEMA_STYLES, build_world_bundle
 from poster.utils.seeds import story_seed
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _DEFAULT_STUDIO_DIR = _REPO_ROOT / "hyperframes_studio"
 
+AI_DIRECTOR_STYLE_ID = "ai_director"
 DYNAMIC_STYLE_ID = "dynamic"
+REEL_WORLD_MODES: tuple[str, ...] = (AI_DIRECTOR_STYLE_ID, DYNAMIC_STYLE_ID)
 
 _POLICY_RUMOR_RE = re.compile(
     r"\b(?:ftc|lawsuit|settlement|antitrust|ban|banned|court|leak|leaks|leaked|"
@@ -58,16 +64,15 @@ def find_hyperframes_studio_dir() -> Path | None:
 
 
 def pick_cinema_style(topic: dict, reel_script: dict[str, Any]) -> str:
-    """Return 'dynamic' (unique procedural template per story) unless an explicit world override is forced."""
+    """Default to 'ai_director' (100% bespoke AI-authored HyperFrames) unless 'dynamic' is explicitly requested."""
+    del topic
     env_override = os.getenv("REEL_CINEMA_STYLE", "").strip().lower()
-    if env_override in CINEMA_STYLES:
+    if env_override in REEL_WORLD_MODES:
         return env_override
-    if env_override == DYNAMIC_STYLE_ID:
-        return DYNAMIC_STYLE_ID
     explicit = str(reel_script.get("cinema_style") or "").strip().lower()
-    if explicit in CINEMA_STYLES:
+    if explicit in REEL_WORLD_MODES:
         return explicit
-    return DYNAMIC_STYLE_ID
+    return AI_DIRECTOR_STYLE_ID
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -257,8 +262,9 @@ def build_hyperframes_project(
     studio_dir: Path | None = None,
     handle: str = "@thechronobyte",
     allow_remote_fonts: bool = True,
+    force_procedural: bool = False,
 ) -> Path:
-    """Write a complete self-contained HyperFrames Motion-UI Reel project."""
+    """Write a complete self-contained HyperFrames Reel project (AI Creative Director primary, procedural fallback)."""
     project_dir.mkdir(parents=True, exist_ok=True)
     studio = studio_dir or find_hyperframes_studio_dir()
     if studio is not None:
@@ -267,16 +273,29 @@ def build_hyperframes_project(
             shutil.copy2(gsap_src, project_dir / "gsap.min.js")
 
     tokens = derive_css_tokens(palette, "pubity_flash")
-    style = pick_cinema_style(topic, reel_script)
+    requested_style = DYNAMIC_STYLE_ID if force_procedural else pick_cinema_style(topic, reel_script)
     beats = list(reel_script.get("beats") or [])[: len(beat_windows)]
     facts = _extract_story_facts(topic, beats, beat_image_files)
 
     pub_dt = topic.get("published")
     date_label = pub_dt.strftime("%a %b %d  9:41 AM") if isinstance(pub_dt, datetime) else "Fri Dec 19  9:41 AM"
-    if style == DYNAMIC_STYLE_ID:
+
+    world: dict[str, Any] | None = None
+    if requested_style == AI_DIRECTOR_STYLE_ID and not force_procedural:
+        world = direct_ai_hyperframes_world(
+            topic=topic,
+            reel_script=reel_script,
+            beat_windows=beat_windows,
+            beat_image_files=beat_image_files,
+            tokens=tokens,
+            handle=handle,
+        )
+    if world is None:
         world = build_dynamic_world_bundle(topic, reel_script, facts, handle=handle, date_label=date_label)
+        used_style = DYNAMIC_STYLE_ID
     else:
-        world = build_world_bundle(style, facts, handle=handle, date_label=date_label)
+        used_style = AI_DIRECTOR_STYLE_ID
+
     world_accent = world.get("accent") if isinstance(world.get("accent"), dict) else None
     eff_pop = str(world_accent["pop"]) if world_accent else tokens["pop"]
     eff_pop_rgb = str(world_accent["pop_rgb"]) if world_accent else tokens["pop_rgb"]
@@ -291,9 +310,12 @@ def build_hyperframes_project(
     ]
     payload = {
         "duration": round(float(total_duration), 3),
-        "style": style,
+        "style": used_style,
+        "aiDirected": bool(world.get("is_ai_directed")),
+        "concept": str(world.get("concept_name") or ""),
         "deliveryStyle": str(reel_script.get("delivery_style") or ""),
-        "blueprint": str(world.get("signature") or style),
+        "storyFormat": str(reel_script.get("story_format") or ""),
+        "blueprint": str(world.get("signature") or used_style),
         "beats": beat_times,
         "captions": phrases,
         "pop": eff_pop,

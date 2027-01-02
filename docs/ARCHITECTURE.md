@@ -57,9 +57,10 @@ poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
 | | `carousel/html.py` + `styles.css` | Bespoke 7-theme HTML5/CSS3 carousel generator |
 | | `carousel/constants.py`, `primitives.py`, `slides.py` | Offline Pillow carousel renderer |
 | | `reel/renderer.py` | 1080×1920 30 FPS Reel entry point (HyperFrames primary + FFmpeg HUD fallback) |
-| | `reel/composer.py` | Zero-preset procedural video template synthesizer (8 surfaces × 6 typography × 5 motion × modular per-beat scenes + mid-reel interactive pill) |
-| | `reel/hyperframes_engine.py`, `hyperframes_builder.py` | Node.js HyperFrames CLI runner, dynamic composition builder & Meta-compliant FFmpeg muxing |
-| | `reel/worlds.py`, `motion_ui_world.py`, `device_mockups.py`, `captions_kinetic.py` | Optional explicit Motion-UI & legacy worlds, 3D MacBook/iPhone mockups & kinetic captions |
+| | `reel/ai_director_hf.py` | **AI HyperFrames Creative Director** — Gemini/Groq authors bespoke HTML5 + CSS3 + inline SVG + GSAP 3.12 compositions per Reel with strict safety/determinism validation |
+| | `reel/composer.py` | Automatic offline / emergency procedural Reel fallback engine (8 surfaces × 6 typography × 5 motion × modular per-beat scenes) |
+| | `reel/hyperframes_engine.py`, `hyperframes_builder.py` | Node.js HyperFrames CLI runner, AI-first composition builder (with automatic procedural retry), & Meta-compliant FFmpeg muxing |
+| | `reel/device_mockups.py`, `captions_kinetic.py` | 3D MacBook/iPhone CSS mockups & pause/beat-synced 2026 kinetic captions (`hormozi_pop`, `liquid_glass_pill`, `zine_marker`, etc.) |
 | | `reel/hud.py` + `hud.css` + `themes/*.css` | Transparent 6-theme HTML/CSS Reel HUD plates (FFmpeg fallback path) |
 | | `reel/audio.py` | Normal-speed neural TTS (Edge/Gemini), 4-act synthesized BGM, beat SFX & mastering |
 | **Publishing (`poster/publish/`)** | `meta.py` | Shared Meta Graph credential validation, container polling, token refresh |
@@ -75,7 +76,7 @@ poster/pipeline.py         Orchestrate one run (RunOptions + StoryBundle)
 
 - **Add or edit a news source:** `poster/news/catalog.py` (plus `SOURCES.md`)
 - **Tweak carousel visual styles / typography:** `poster/render/carousel/styles.css`
-- **Tweak HyperFrames 5-world Reel animations:** `poster/render/reel/worlds.py`, `poster/render/reel/hyperframes_builder.py`, `poster/render/reel/device_mockups.py`
+- **Tweak AI HyperFrames Creative Director prompt, safety rails, or creative directions:** `poster/render/reel/ai_director_hf.py`, `poster/render/reel/hyperframes_builder.py`
 - **Tweak FFmpeg fallback Reel theme HUDs:** `poster/render/reel/themes/<theme>.css` or `poster/render/reel/hud.css`
 - **Adjust AI prompts or style lists:** `poster/content/storyboard.py` (carousels) or `poster/content/reel_script.py` (Reels)
 - **Adjust Reel voices, speech rate, BGM moods, or FFmpeg mastering:** `poster/render/reel/audio.py` and `poster/render/reel/renderer.py`
