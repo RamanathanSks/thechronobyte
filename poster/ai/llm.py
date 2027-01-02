@@ -37,10 +37,18 @@ def _extract_json_object(raw: str) -> dict[str, Any]:
     return parsed
 
 
-def call_gemini_json(api_key: str, system_prompt: str, user_prompt: str) -> tuple[dict[str, Any], str]:
+def call_gemini_json(
+    api_key: str,
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    max_output_tokens: int = 3400,
+    temperature: float = 0.85,
+) -> tuple[dict[str, Any], str]:
     configured = os.getenv("GEMINI_MODEL", "").strip()
     models = tuple(dict.fromkeys(([configured] if configured else []) + list(DEFAULT_GEMINI_MODELS)))
     last_error: Exception | None = None
+    timeout = (10, 95) if max_output_tokens > 4000 else AI_HTTP_TIMEOUT
 
     for model in models:
         url = f"{GEMINI_API_BASE}/{model}:generateContent"
@@ -55,12 +63,12 @@ def call_gemini_json(api_key: str, system_prompt: str, user_prompt: str) -> tupl
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
                     "generationConfig": {
-                        "temperature": 0.85,
-                        "maxOutputTokens": 3400,
+                        "temperature": temperature,
+                        "maxOutputTokens": max_output_tokens,
                         "responseMimeType": "application/json",
                     },
                 },
-                timeout=AI_HTTP_TIMEOUT,
+                timeout=timeout,
             )
             if resp.status_code in {404, 429, 500, 503}:
                 last_error = requests.HTTPError(f"Gemini {model} HTTP {resp.status_code}", response=resp)
@@ -81,10 +89,18 @@ def call_gemini_json(api_key: str, system_prompt: str, user_prompt: str) -> tupl
     raise last_error or ValueError("All Gemini models failed.")
 
 
-def call_groq_json(api_key: str, system_prompt: str, user_prompt: str) -> tuple[dict[str, Any], str]:
+def call_groq_json(
+    api_key: str,
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    max_output_tokens: int = 2800,
+    temperature: float = 0.8,
+) -> tuple[dict[str, Any], str]:
     configured = os.getenv("GROQ_MODEL", "").strip()
     models = tuple(dict.fromkeys(([configured] if configured else []) + list(DEFAULT_GROQ_MODELS)))
     last_error: Exception | None = None
+    timeout = (10, 90) if max_output_tokens > 4000 else AI_HTTP_TIMEOUT
 
     for model in models:
         try:
@@ -97,11 +113,11 @@ def call_groq_json(api_key: str, system_prompt: str, user_prompt: str) -> tuple[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
                     ],
-                    "temperature": 0.8,
-                    "max_completion_tokens": 2800,
+                    "temperature": temperature,
+                    "max_completion_tokens": max_output_tokens,
                     "response_format": {"type": "json_object"},
                 },
-                timeout=AI_HTTP_TIMEOUT,
+                timeout=timeout,
             )
             if resp.status_code in {404, 429, 500, 503}:
                 last_error = requests.HTTPError(f"Groq {model} HTTP {resp.status_code}", response=resp)

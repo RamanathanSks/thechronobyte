@@ -84,6 +84,17 @@ VISUAL_SCENE_TYPES = (
     "interactive_closer",
 )
 
+STORY_FORMATS = (
+    "myth_buster",
+    "classified_dossier",
+    "terminal_teardown",
+    "group_chat_drama",
+    "versus_showdown",
+    "cinema_cold_open",
+    "timeline_shift",
+    "investigative_brief",
+)
+
 _DEFAULT_EMOTION_BY_KIND = {
     "hook": "excited",
     "setup": "explaining",
@@ -128,6 +139,92 @@ def _pick_reel_template(topic: dict, seed: int) -> str:
     }
     pool = pools.get(cat, REEL_TEMPLATES)
     return pool[seed % len(pool)]
+
+
+def _pick_story_format(topic: dict, delivery_style: str, seed: int) -> str:
+    """Pick a distinct narrative storytelling format so consecutive Reels vary structure and visual metaphor."""
+    if delivery_style == "sensitive_serious":
+        pool = ("investigative_brief", "timeline_shift")
+    elif topic.get("is_rumor") or delivery_style == "rumor_detective":
+        pool = ("classified_dossier", "group_chat_drama", "myth_buster")
+    elif delivery_style == "builder_hacker" or topic.get("github_repo") or topic.get("hf_model"):
+        pool = ("terminal_teardown", "myth_buster", "timeline_shift")
+    elif delivery_style == "versus_debate":
+        pool = ("versus_showdown", "group_chat_drama", "myth_buster")
+    elif delivery_style in {"hype_drop", "future_moonshot"}:
+        pool = ("cinema_cold_open", "timeline_shift", "versus_showdown")
+    elif delivery_style == "funny_playful":
+        pool = ("group_chat_drama", "myth_buster", "versus_showdown")
+    elif delivery_style == "deep_lab_nerdy":
+        pool = ("terminal_teardown", "timeline_shift", "classified_dossier")
+    else:
+        pool = (
+            "cinema_cold_open",
+            "group_chat_drama",
+            "myth_buster",
+            "timeline_shift",
+            "classified_dossier",
+            "versus_showdown",
+        )
+    return pool[(seed // 5) % len(pool)]
+
+
+def _default_visual_idea(kind: str, story_format: str, subject: str, stat_val: str = "") -> str:
+    """Generate a tailored 1-sentence HyperFrames visual concept per beat and story format."""
+    subj = clean_line(subject)[:36] or "the story"
+    fmt_map: dict[str, dict[str, str]] = {
+        "classified_dossier": {
+            "hook": f"Noir dossier slams open with sliding black redaction bars peeling off {subj} over full-bleed photo.",
+            "setup": "Evidence clipboard pins key verified quote while a yellow highlighter sweeps across the headline.",
+            "deep_dive": "Three evidence Polaroids and inked annotations unfold sequentially with connecting red string SVG.",
+            "numbers": f"Rubber-stamped metric '{stat_val or 'KEY DATA'}' punches onto blueprint grid with magnifying lens zoom.",
+            "catch": "Split detective board contrasts confirmed evidence against red-stamped caveat.",
+            "interactive": "Open case file with dual verdict stamps and pulsing DM-share prompt.",
+        },
+        "terminal_teardown": {
+            "hook": f"Live glowing terminal boots up tracing {subj} over kinetic SVG circuit lines.",
+            "setup": "Interactive command prompt types live diff showing old stack vs new architecture.",
+            "deep_dive": "Animated SVG node graph draws live data pipes connecting the 3 core mechanisms.",
+            "numbers": f"Telemetry HUD odometer rapidly ramps up to {stat_val or 'the headline benchmark'} with live sparkline.",
+            "catch": "Split code-diff pane contrasts production upside in green against real-world limits in amber.",
+            "interactive": "Interactive CLI poll prompt flashing cursor with two selectable flags and share CTA.",
+        },
+        "group_chat_drama": {
+            "hook": f"Full-bleed reaction photo cuts into rapid incoming chat bubbles breaking news about {subj}.",
+            "setup": "Unread notification banner drops in and expands into crisp verified receipt message.",
+            "deep_dive": "Three staggered chat replies pop in with highlighted sticker tags breaking down the details.",
+            "numbers": f"Giant oversized reaction stat '{stat_val or 'BIG SHIFT'}' explodes over dimmed chat thread.",
+            "catch": "Side-by-side 'Hype vs Reality' voice-note cards tilt in with animated waveform bars.",
+            "interactive": "Live group-chat poll card with animated vote progress fills and DM forward arrow.",
+        },
+        "versus_showdown": {
+            "hook": f"Diagonal split-screen arena slams shut with electric SVG lightning introducing {subj}.",
+            "setup": "Before-and-after fighter stat cards slide from opposite edges into center lock.",
+            "deep_dive": "Three round-by-round breakdown banners punch in with kinetic impact lines.",
+            "numbers": f"Animated arena power bars clash while {stat_val or 'the decisive metric'} slams center-stage.",
+            "catch": "Knockout comparison splits upside momentum against the critical catch.",
+            "interactive": "Choose-your-fighter dual arena buttons pulsing with share-to-squad banner.",
+        },
+        "cinema_cold_open": {
+            "hook": f"Anamorphic full-bleed photo zooms with giant edge-to-edge kinetic title mask for {subj}.",
+            "setup": "Translucent liquid-glass caption plate glides over sweeping atmospheric backdrop.",
+            "deep_dive": "Chaptered 3D tilted motion plates reveal each mechanism with smooth clip-path wipes.",
+            "numbers": f"Monumental hero numeral '{stat_val or 'MILESTONE'}' scales out of glowing depth haze.",
+            "catch": "High-contrast split cinema frame weighs the breakthrough against the real caveat.",
+            "interactive": "End-credit interactive verdict overlay with clean brand watermark and DM-share tag.",
+        },
+        "investigative_brief": {
+            "hook": f"Crisp documentary newsprint header with full-bleed editorial photo framing {subj}.",
+            "setup": "Verified source excerpt pulls forward with an animated yellow marker highlight sweep.",
+            "deep_dive": "Clean numbered documentary timeline cards step down an animated vertical SVG track.",
+            "numbers": f"Stark editorial data figure '{stat_val or 'KEY IMPACT'}' animates with clean bar scale.",
+            "catch": "Balanced two-column documentary ledger contrasts confirmed facts and open caveats.",
+            "interactive": "Calm verified summary card with thoughtful community prompt and share cue.",
+        },
+    }
+    selected = fmt_map.get(story_format, fmt_map["cinema_cold_open"])
+    return selected.get(kind, selected["deep_dive"])
+
 
 
 def _clean_spoken(text: str, max_words: int = 24) -> str:
@@ -451,6 +548,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
     raw_tag = clean_line(topic.get("topic_tag") or source).upper()[:22]
     kicker = f"RUMOR · {raw_tag}"[:24] if (is_rumor and "RUMOR" not in raw_tag) else raw_tag
     template = _pick_reel_template(topic, seed)
+    story_format = _pick_story_format(topic, delivery_style, seed)
 
     headline_clean = clean_line(topic.get("text", ""))
     banner = auto_highlight_headline(_clip_phrase(headline_clean, 78))
@@ -543,6 +641,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "title": ex_title,
             "bullets": ex_bullets[:3],
             "spoken": ex_spoken,
+            "visual_idea": _default_visual_idea("deep_dive", story_format, ex_title, stat_val),
             "visual_scene": {
                 "type": "animated_flowchart",
                 "title": ex_title,
@@ -642,6 +741,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "kicker": kicker,
             "banner": banner,
             "spoken": b1_spoken,
+            "visual_idea": _default_visual_idea("hook", story_format, subj, stat_val),
             "visual_scene": visual_scenes[0],
             "image_prompt": build_relatable_image_prompt(topic, headline_clean, 0),
         },
@@ -652,6 +752,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "chip_label": profile["chip_label"],
             "chip_text": _clip_phrase(f_setup, 120),
             "spoken": b2_spoken,
+            "visual_idea": _default_visual_idea("setup", story_format, subj, stat_val),
             "visual_scene": visual_scenes[1],
             "image_prompt": build_relatable_image_prompt(topic, f_setup, 1),
         },
@@ -662,6 +763,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "title": profile["dive_title"],
             "bullets": bullets,
             "spoken": b3_spoken,
+            "visual_idea": _default_visual_idea("deep_dive", story_format, subj, stat_val),
             "visual_scene": visual_scenes[2],
             "image_prompt": build_relatable_image_prompt(topic, f_d1, 2),
         },
@@ -674,6 +776,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "stat_label": raw_tag[:22] if stat_val else "THE BIG TAKEAWAY",
             "sub_fact": _clip_phrase(stat_sentence or f_d2, 118),
             "spoken": b4_spoken,
+            "visual_idea": _default_visual_idea("numbers", story_format, subj, stat_val),
             "visual_scene": visual_scenes[3],
             "image_prompt": build_relatable_image_prompt(topic, stat_sentence or f_d2, 3),
         },
@@ -686,12 +789,14 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
             "right_label": "RUMOR CAUTION" if is_rumor else right_lbl,
             "right_text": _clip_phrase(f_catch, 102),
             "spoken": b5_spoken,
+            "visual_idea": _default_visual_idea("catch", story_format, subj, stat_val),
             "visual_scene": visual_scenes[4],
             "image_prompt": build_relatable_image_prompt(topic, f_catch, 4),
         },
         {
             "kind": "interactive",
             "emotion": "asking",
+            "visual_idea": _default_visual_idea("interactive", story_format, subj, stat_val),
             "visual_scene": visual_scenes[5],
             **b6_interactive,
         },
@@ -704,6 +809,7 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
         "provider": "local",
         "delivery_style": delivery_style,
         "delivery_label": profile["label"],
+        "story_format": story_format,
         "hook_badge": hook_badge,
         "share_trigger": share_trigger,
         "interactive_hook": interactive_hook,
@@ -719,10 +825,12 @@ def build_local_reel_script(topic: dict) -> dict[str, Any]:
 def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str]:
     is_rumor = bool(topic.get("is_rumor"))
     delivery_style = str(fallback.get("delivery_style") or classify_delivery_style(topic))
+    story_format = str(fallback.get("story_format") or STORY_FORMATS[0])
     profile = get_delivery_style_profile(delivery_style)
     facts = collect_clean_facts(topic, max_facts=24)
     facts_block = "\n".join(f"- {f}" for f in facts[:18]) or f"- {topic.get('summary') or topic.get('text')}"
     styles_pipe = "|".join(DELIVERY_STYLES)
+    formats_pipe = "|".join(STORY_FORMATS)
     modes_pipe = "|".join(INTERACTIVE_MODES)
     recommended_beats = len(fallback.get("beats") or []) or 6
 
@@ -732,11 +840,16 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         f"ACTIVE DELIVERY STYLE: {delivery_style} ({profile['label']})\n"
         f"STYLE TONE: {profile['tone']}\n"
         f"VOICE DIRECTION: {profile['ai_voice_rules']}\n\n"
-        "2026 VIRAL ALGORITHM & RETENTION RULES (Watch Time + Replays + DM Sends per Reach):\n"
-        "1. KILL THE 'BORING NEWS VIDEO' OPENER — ACE THE 0-3 SECOND MICRO-HOOK:\n"
+        "2026 VIRAL ALGORITHM & ANTI-BORING-TEMPLATE STORYTELLING RULES:\n"
+        "1. BREAK THE SAME-OLD LECTURE FORMAT — PICK A UNIQUE `story_format` & BESPOKE PER-FRAME `visual_idea`:\n"
+        f"   - Pick the BEST `story_format` from `{formats_pipe}` so every Reel feels like a fresh creative format "
+        "(e.g. a redacted detective dossier, live terminal teardown, iMessage group-chat drama, fighting-game VS showdown, "
+        "myth-buster, cinema cold open, timeline shift, or respectful investigative brief for sensitive news).\n"
         "   - NEVER open like an RSS bulletin ('Today Company X announced...'). Open mid-tension with a curiosity gap, "
-        "contrarian contrast, POV, or jaw-dropping number that stops the thumb instantly AND teases an open loop "
-        "(e.g. 'Wait until you see the catch' / 'Look at the number nobody noticed').\n"
+        "contrarian contrast, POV, or jaw-dropping number that stops the thumb instantly AND teases an open loop.\n"
+        "   - On EVERY beat, include a vivid 1-sentence `visual_idea` directing our HyperFrames HTML/SVG/GSAP motion designer "
+        "on the exact unique visual metaphor for THAT frame (e.g. sliding black redaction bar, animated terminal command diff, "
+        "pop-in chat bubbles, kinetic split-screen battle bar, giant edge-to-edge typography wipe — NOT a boring generic box!).\n"
         "   - Provide a 2-4 word uppercase 'hook_badge' (e.g. 'WAIT FOR THE CATCH', 'NO WAY THIS IS REAL', 'SAVE THESE SPECS', "
         "or 'RUMOR / LEAK WATCH' for rumors / 'HIGH-IMPACT UPDATE' for sensitive news).\n"
         "2. FULL CLARITY WITHOUT BORING FILLER — DYNAMIC BEAT COUNT (6 TO 9 BEATS):\n"
@@ -768,6 +881,7 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         "Return ONLY valid JSON matching this exact schema:\n"
         "{\n"
         f'  "delivery_style": "{styles_pipe}",\n'
+        f'  "story_format": "{formats_pipe}",\n'
         '  "hook_badge": "2-4 uppercase 0-second flash tag words",\n'
         '  "share_trigger": "3-6 uppercase DM-share CTA words",\n'
         '  "interactive_hook": "3-6 uppercase mid-reel viewer prompt",\n'
@@ -775,13 +889,13 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         '  "audio_mood": "cyber_pulse|dark_tension|arcade_drive|clean_minimal|orbital_ambient",\n'
         '  "voice_vibe": "energetic_male|crisp_female|british_tech|hype_gaming",\n'
         '  "beats": [\n'
-        '    {"kind": "hook", "kicker": "1-3 uppercase words", "banner": "5-9 high-tension words with ==highlight==", "spoken": "12-18 scroll-stopping curiosity-gap opener words", "image_prompt": "scene 1"},\n'
-        '    {"kind": "setup", "kicker": "2-3 uppercase words", "chip_label": "2-3 words", "chip_text": "12-18 clear visual words", "spoken": "16-24 clear words explaining what happened", "image_prompt": "scene 2"},\n'
-        '    {"kind": "deep_dive", "kicker": "2-3 uppercase words", "title": "3-4 uppercase words", "bullets": ["clear point 1 (8-14 words)", "clear point 2 (8-14 words)", "clear point 3 (8-14 words)"], "spoken": "18-26 clear words explaining how it works & key details", "image_prompt": "scene 3"},\n'
+        '    {"kind": "hook", "kicker": "1-3 uppercase words", "banner": "5-9 high-tension words with ==highlight==", "spoken": "12-18 scroll-stopping curiosity-gap opener words", "visual_idea": "1-sentence bespoke motion graphics idea for frame 1", "image_prompt": "scene 1"},\n'
+        '    {"kind": "setup", "kicker": "2-3 uppercase words", "chip_label": "2-3 words", "chip_text": "12-18 clear visual words", "spoken": "16-24 clear words explaining what happened", "visual_idea": "1-sentence bespoke motion graphics idea for frame 2", "image_prompt": "scene 2"},\n'
+        '    {"kind": "deep_dive", "kicker": "2-3 uppercase words", "title": "3-4 uppercase words", "bullets": ["clear point 1 (8-14 words)", "clear point 2 (8-14 words)", "clear point 3 (8-14 words)"], "spoken": "18-26 clear words explaining how it works & key details", "visual_idea": "1-sentence bespoke motion graphics idea for frame 3", "image_prompt": "scene 3"},\n'
         '    // OPTIONAL: Add 1 to 3 MORE {"kind": "deep_dive", ...} beats here whenever the story has more important details, features, or architecture to explain!\n'
-        '    {"kind": "numbers", "kicker": "2-3 uppercase words", "stat": "short standout number e.g. $1B or 8 kHz", "stat_label": "2-4 uppercase words", "sub_fact": "10-16 clear words", "spoken": "16-24 clear words explaining the numbers/impact", "image_prompt": "scene N-2"},\n'
-        '    {"kind": "catch", "kicker": "2-3 uppercase words", "left_label": "2 words", "left_text": "10-15 clear words", "right_label": "2 words", "right_text": "10-15 clear words", "spoken": "16-24 clear words on real-world impact & catch", "image_prompt": "scene N-1"},\n'
-        f'    {{"kind": "interactive", "mode": "{modes_pipe}", "spoken": "10-16 engaging DM-share + debate question words", "prompt_line": "3-5 uppercase words", "option_a": "1-3 words", "option_b": "1-3 words", "pause_title": "for pause_specs", "specs": [{{"k": "2 words", "v": "6-12 clear words"}}], "image_prompt": "scene N"}}\n'
+        '    {"kind": "numbers", "kicker": "2-3 uppercase words", "stat": "short standout number e.g. $1B or 8 kHz", "stat_label": "2-4 uppercase words", "sub_fact": "10-16 clear words", "spoken": "16-24 clear words explaining the numbers/impact", "visual_idea": "1-sentence bespoke motion graphics idea for numbers frame", "image_prompt": "scene N-2"},\n'
+        '    {"kind": "catch", "kicker": "2-3 uppercase words", "left_label": "2 words", "left_text": "10-15 clear words", "right_label": "2 words", "right_text": "10-15 clear words", "spoken": "16-24 clear words on real-world impact & catch", "visual_idea": "1-sentence bespoke motion graphics idea for catch frame", "image_prompt": "scene N-1"},\n'
+        f'    {{"kind": "interactive", "mode": "{modes_pipe}", "spoken": "10-16 engaging DM-share + debate question words", "prompt_line": "3-5 uppercase words", "option_a": "1-3 words", "option_b": "1-3 words", "pause_title": "for pause_specs", "specs": [{{"k": "2 words", "v": "6-12 clear words"}}], "visual_idea": "1-sentence bespoke motion graphics idea for closer frame", "image_prompt": "scene N"}}\n'
         "  ],\n"
         '  "ig_caption": "2026 Instagram-SEO Reels caption (Line 1 scroll-stopping hook with natural searchable keywords under 88 chars, 2-3 punchy context paragraphs explaining the full story, natural DM-share + question closer, NO URLs/hashtags/@mentions)"\n'
         "}"
@@ -822,6 +936,7 @@ def _build_reel_prompts(topic: dict, fallback: dict[str, Any]) -> tuple[str, str
         f"IS_RUMOR: {'true' if is_rumor else 'false'}\n"
         f"FACT_COUNT: {len(facts)} (recommended beats: {recommended_beats}, allowed: 6 to 9 beats)\n"
         f"DETECTED_DELIVERY_STYLE: {delivery_style}\n"
+        f"SUGGESTED_STORY_FORMAT: {story_format}\n"
         f"SUGGESTED_INTERACTIVE_HOOK: {fallback.get('interactive_hook', '')}\n"
         f"SUGGESTED_MOOD: {fallback['audio_mood']}\n"
         f"HEADLINE: {topic.get('text', '')}\n"
@@ -901,6 +1016,13 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
         delivery_style = "sensitive_serious"
     profile = get_delivery_style_profile(delivery_style)
 
+    fb_format = str(fallback.get("story_format") or STORY_FORMATS[0])
+    story_format = str(raw.get("story_format") or "").strip().lower()
+    if story_format not in STORY_FORMATS:
+        story_format = fb_format
+    if delivery_style == "sensitive_serious" and story_format in {"group_chat_drama", "versus_showdown"}:
+        story_format = "investigative_brief"
+
     raw_hook = clean_line(raw.get("interactive_hook") or "").upper()[:36]
     interactive_hook = (
         raw_hook
@@ -941,6 +1063,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             **fallback,
             "delivery_style": delivery_style,
             "delivery_label": profile["label"],
+            "story_format": story_format,
             "hook_badge": hook_badge,
             "share_trigger": share_trigger,
             "interactive_hook": interactive_hook,
@@ -956,6 +1079,9 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
             **fallback,
             "delivery_style": delivery_style,
             "delivery_label": profile["label"],
+            "story_format": story_format,
+            "hook_badge": hook_badge,
+            "share_trigger": share_trigger,
             "interactive_hook": interactive_hook,
             "template": template,
             "audio_mood": mood,
@@ -992,6 +1118,12 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
         if spoken[-1] not in ".!?":
             spoken += "."
         img_prompt = sanitize_image_prompt(item.get("image_prompt"), topic, spoken, variant_idx=idx)
+        raw_videa = clean_line(item.get("visual_idea") or "")[:180]
+        visual_idea = (
+            raw_videa
+            if (raw_videa and len(raw_videa) >= 12 and not URL_RE.search(raw_videa))
+            else str(fb.get("visual_idea") or _default_visual_idea(kind, story_format, str(topic.get("topic_tag") or "tech")))
+        )
 
         kicker = clean_line(item.get("kicker") or fb.get("kicker") or "TECH").upper()[:24]
         if contains_banned_cliche(kicker):
@@ -1020,6 +1152,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                 "kicker": kicker,
                 "banner": banner,
                 "spoken": spoken,
+                "visual_idea": visual_idea,
                 "visual_scene": scene,
                 "image_prompt": img_prompt,
             })
@@ -1037,6 +1170,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                 "chip_label": clean_line(item.get("chip_label") or fb["chip_label"]).upper()[:22],
                 "chip_text": chip_txt,
                 "spoken": spoken,
+                "visual_idea": visual_idea,
                 "visual_scene": scene,
                 "image_prompt": img_prompt,
             })
@@ -1062,6 +1196,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                 "title": dd_title,
                 "bullets": clean_bullets,
                 "spoken": spoken,
+                "visual_idea": visual_idea,
                 "visual_scene": scene,
                 "image_prompt": img_prompt,
             })
@@ -1080,6 +1215,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                 "stat_label": stat_l,
                 "sub_fact": sub_f,
                 "spoken": spoken,
+                "visual_idea": visual_idea,
                 "visual_scene": scene,
                 "image_prompt": img_prompt,
             })
@@ -1106,6 +1242,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                 "right_label": rl,
                 "right_text": rt,
                 "spoken": spoken,
+                "visual_idea": visual_idea,
                 "visual_scene": scene,
                 "image_prompt": img_prompt,
             })
@@ -1131,6 +1268,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                         "pause_title": p_title,
                         "specs": clean_specs,
                         "spoken": spoken,
+                        "visual_idea": visual_idea,
                         "visual_scene": {
                             "type": "interactive_closer",
                             "mode": "pause_specs",
@@ -1153,6 +1291,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
                 "option_a": oa,
                 "option_b": ob,
                 "spoken": spoken,
+                "visual_idea": visual_idea,
                 "visual_scene": {
                     "type": "interactive_closer",
                     "mode": mode,
@@ -1183,6 +1322,7 @@ def _validate_reel_script(raw: dict[str, Any], topic: dict, fallback: dict[str, 
         "provider": str(raw.get("_provider") or "ai"),
         "delivery_style": delivery_style,
         "delivery_label": profile["label"],
+        "story_format": story_format,
         "hook_badge": hook_badge,
         "share_trigger": share_trigger,
         "interactive_hook": interactive_hook,

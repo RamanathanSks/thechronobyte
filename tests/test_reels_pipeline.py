@@ -456,12 +456,12 @@ class ReelsPipelineTests(unittest.TestCase):
         self.assertIn("ios-island", ip)
         self.assertIn("ip-chassis", ip)
 
-        # Default mode is always 'dynamic' (zero preset video template per style).
+        # Default mode is always 'ai_director' (100% bespoke AI-authored HyperFrames per story, with automatic 'dynamic' fallback).
         mobile_t = {**_make_sample_topic(), "source": "MacRumors", "topic_tag": "Mobile Phones", "text": "Apple iPhone 18 Pro adds on-device AI chip", "summary": "New smartphone silicon."}
-        self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {}), "dynamic")
+        self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {}), "ai_director")
 
-        # Explicit cinema_style override always wins (including Motion-UI and all legacy worlds)
-        for st in hyperframes_builder.CINEMA_STYLES:
+        # Explicit mode override ('ai_director' or 'dynamic') always wins
+        for st in hyperframes_builder.REEL_WORLD_MODES:
             self.assertEqual(hyperframes_builder.pick_cinema_style(mobile_t, {"cinema_style": st}), st)
 
     def test_kinetic_figma_captions_split_on_pauses_beats_and_box_power_words(self):
@@ -492,8 +492,10 @@ class ReelsPipelineTests(unittest.TestCase):
     def test_reel_script_visual_scenes_bar_chart_and_ui_simulation(self):
         topic = _make_sample_topic(is_rumor=False)
         script = reel_script.build_local_reel_script(topic)
+        self.assertIn(script.get("story_format"), reel_script.STORY_FORMATS)
         for beat in script["beats"]:
             self.assertIn(beat.get("emotion"), reel_script.HOST_EMOTIONS)
+            self.assertTrue(str(beat.get("visual_idea") or "").strip())
             vs = beat.get("visual_scene")
             self.assertIsInstance(vs, dict)
             self.assertIn(vs.get("type"), reel_script.VISUAL_SCENE_TYPES)
@@ -507,7 +509,7 @@ class ReelsPipelineTests(unittest.TestCase):
         self.assertEqual(bars[-1]["pct"], 100)
         self.assertTrue(bars[-1]["highlight"])
 
-    def test_hyperframes_builder_all_5_cinema_styles_and_xss_safety(self):
+    def test_hyperframes_builder_ai_director_primary_and_xss_safe_fallback(self):
         topic = _make_sample_topic()
         topic["text"] = "<script>alert(1)</script> Breakthrough chip launch"
         base_script = reel_script.build_local_reel_script(topic)
@@ -521,120 +523,57 @@ class ReelsPipelineTests(unittest.TestCase):
         ]
 
         with tempfile.TemporaryDirectory() as tmp:
-            for st in hyperframes_builder.CINEMA_STYLES:
-                pdir = Path(tmp) / st
-                idx_html = hyperframes_builder.build_hyperframes_project(
-                    pdir,
+            # Offline / no AI key: cleanly falls back to procedural dynamic world with XSS escaping.
+            pdir = Path(tmp) / "fallback"
+            idx_html = hyperframes_builder.build_hyperframes_project(
+                pdir,
+                topic=topic,
+                reel_script=base_script,
+                palette=pal,
+                beat_windows=windows,
+                word_timings=words,
+                total_duration=30.0,
+                beat_image_files=["beat_00.jpg", None, None, None, None, None],
+                handle="@<xss>",
+                allow_remote_fonts=False,
+            )
+            html_txt = idx_html.read_text(encoding="utf-8")
+            self.assertIn('data-composition-id="root"', html_txt)
+            self.assertIn('window.__timelines["root"] = tl;', html_txt)
+            self.assertIn('"style": "dynamic"', html_txt)
+            self.assertIn('"aiDirected": false', html_txt)
+            self.assertNotIn("textContent:", html_txt)
+            self.assertNotIn("<script>alert(1)</script>", html_txt)
+            self.assertNotIn("@<xss>", html_txt)
+
+            # When AI HyperFrames Creative Director returns a bespoke world, it is embedded as primary!
+            ai_bundle = {
+                "html": '<div class="ai-hf-world"><div id="scene-0">AI Hero</div></div>',
+                "css": ".ai-hf-world { background: #05070c; }",
+                "js": 'tl.from("#scene-0", { opacity: 0, duration: 0.4 }, 0);',
+                "caption_mode": "hormozi_pop",
+                "concept_name": "Cyber Dossier",
+                "signature": "ai-director:cyber-dossier",
+                "is_ai_directed": True,
+            }
+            with patch.object(hyperframes_builder, "direct_ai_hyperframes_world", return_value=ai_bundle):
+                ai_idx = hyperframes_builder.build_hyperframes_project(
+                    Path(tmp) / "ai",
                     topic=topic,
-                    reel_script={**base_script, "cinema_style": st},
+                    reel_script=base_script,
                     palette=pal,
                     beat_windows=windows,
                     word_timings=words,
                     total_duration=30.0,
                     beat_image_files=["beat_00.jpg", None, None, None, None, None],
-                    handle="@<xss>",
                     allow_remote_fonts=False,
                 )
-                html_txt = idx_html.read_text(encoding="utf-8")
-                self.assertIn('data-composition-id="root"', html_txt)
-                self.assertIn('window.__timelines["root"] = tl;', html_txt)
-                self.assertIn(f'"style": "{st}"', html_txt)
-                self.assertNotIn("textContent:", html_txt)
-                self.assertNotIn("<script>alert(1)</script>", html_txt)
-                self.assertNotIn("@<xss>", html_txt)
-                if st in {"motion_ui_dark", "motion_ui_editorial"}:
-                    self.assertIn("mu-world", html_txt)
-                    self.assertIn("fig-handle sq tl", html_txt)
-                    self.assertIn("fig-handle sq br", html_txt)
-                    self.assertIn("mu-cube-svg", html_txt)
-                    self.assertIn("mu-b5-diff", html_txt)
-                    self.assertIn("mu-f-done", html_txt)
-                    if st == "motion_ui_editorial":
-                        self.assertIn("mu-editorial", html_txt)
-                        self.assertIn("figma_motion_editorial", html_txt)
-                    else:
-                        self.assertIn("mu-dark", html_txt)
-                        self.assertIn("figma_motion_dark", html_txt)
-                elif st in {"apple_keynote_3d", "kinetic_phone_glow"}:
-                    self.assertIn("fig-handle", html_txt)
-                elif st == "paper_docu_vox":
-                    self.assertIn("px-world", html_txt)
-                elif st == "neon_hud_hardware":
-                    self.assertIn("nh-gauge-svg", html_txt)
-                elif st == "cinema_trailer_3d":
-                    self.assertIn("ct-diag-top", html_txt)
+            ai_html = ai_idx.read_text(encoding="utf-8")
+            self.assertIn('"style": "ai_director"', ai_html)
+            self.assertIn('"aiDirected": true', ai_html)
+            self.assertIn('"concept": "Cyber Dossier"', ai_html)
+            self.assertIn("ai-hf-world", ai_html)
 
-    def test_motion_ui_explicit_override_and_domain_variants(self):
-        # Default routing is always zero-preset 'dynamic'; Motion-UI worlds remain selectable via explicit override.
-        policy_topic = _make_sample_topic(is_rumor=False)
-        self.assertEqual(hyperframes_builder.pick_cinema_style(policy_topic, {}), "dynamic")
-        self.assertEqual(
-            hyperframes_builder.pick_cinema_style(policy_topic, {"cinema_style": "motion_ui_editorial"}),
-            "motion_ui_editorial",
-        )
-
-        ai_topic = {
-            "source": "NVIDIA Newsroom",
-            "text": "Open-source 550B coding model launches free for developers with 1M context window",
-            "summary": "Runs 5x faster than prior open weights with full recipes and 225 shards.",
-            "paragraphs": [
-                "The new open-source coding model features 550 billion total parameters with 55 billion active per token.",
-                "Developers get a 1 million token context window running 5x faster than previous 13 tok/s baselines.",
-            ],
-            "topic_tag": "AI",
-            "source_url": "https://build.nvidia.com/models/nemotron",
-            "published": datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc),
-            "is_rumor": False,
-        }
-        mobile_topic = {
-            "source": "9to5Mac",
-            "text": "iOS 20 adds instant one-tap satellite messaging toggle on iPhone",
-            "summary": "Apple updates iOS Control Center with a live toggle switch.",
-            "topic_tag": "iPhone",
-            "source_url": "https://9to5mac.com/2026/12/20/ios-20-toggle/",
-            "published": datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc),
-            "is_rumor": False,
-        }
-
-        pal = {"deep": (12, 14, 24), "accent": (56, 148, 255), "wash": (40, 120, 230)}
-        windows = [(0.0, 6.0), (6.0, 13.0), (13.0, 21.0), (21.0, 29.0), (29.0, 37.0), (37.0, 44.0)]
-        words = [
-            {"word": "Open", "start": 0.2, "end": 0.6},
-            {"word": "550B", "start": 0.65, "end": 1.1},
-            {"word": "model", "start": 1.15, "end": 1.5},
-            {"word": "free", "start": 1.55, "end": 1.9},
-        ]
-        with tempfile.TemporaryDirectory() as tmp:
-            ai_script = {**reel_script.build_local_reel_script(ai_topic), "cinema_style": "motion_ui_dark"}
-            ai_html = hyperframes_builder.build_hyperframes_project(
-                Path(tmp) / "ai",
-                topic=ai_topic,
-                reel_script=ai_script,
-                palette=pal,
-                beat_windows=windows,
-                word_timings=words,
-                total_duration=44.0,
-                beat_image_files=[None] * 6,
-                allow_remote_fonts=False,
-            ).read_text(encoding="utf-8")
-            self.assertIn("mu-term-win", ai_html)
-            self.assertIn("mu-dot-grid", ai_html)
-            self.assertIn("build.nvidia.com", ai_html)
-
-            mob_script = {**reel_script.build_local_reel_script(mobile_topic), "cinema_style": "motion_ui_dark"}
-            mob_html = hyperframes_builder.build_hyperframes_project(
-                Path(tmp) / "mob",
-                topic=mobile_topic,
-                reel_script=mob_script,
-                palette=pal,
-                beat_windows=windows,
-                word_timings=words,
-                total_duration=44.0,
-                beat_image_files=[None] * 6,
-                allow_remote_fonts=False,
-            ).read_text(encoding="utf-8")
-            self.assertIn("mu-os-win", mob_html)
-            self.assertIn("mu-switch", mob_html)
 
     def test_hyperframes_engine_mocked_render_and_auto_fallback(self):
         topic = _make_sample_topic()

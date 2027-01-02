@@ -71,7 +71,8 @@ Instagram's Graph API requires public HTTPS URLs for images and Reel videos. Res
 | `FFMPEG_BIN` | *(empty)* | Explicit path to FFmpeg binary (falls back to `imageio-ffmpeg`). |
 | `REEL_ENGINE` | `auto` | `auto` (HyperFrames dynamic studio with FFmpeg fallback), `hyperframes`, or `ffmpeg`. |
 | `REEL_DELIVERY_STYLE` | auto | Optional override for the 10 news-mapped delivery styles (`breaking_hot_buzz`, `sensitive_serious`, `casual_friend`, `funny_playful`, `rumor_detective`, `versus_debate`, `hype_drop`, `deep_lab_nerdy`, `future_moonshot`, `builder_hacker`). |
-| `REEL_CINEMA_STYLE` | `dynamic` | `dynamic` synthesizes a unique zero-preset video template per story; optionally force `motion_ui_dark`, `motion_ui_editorial`, or legacy worlds (`cinema_trailer_3d`, `paper_docu_vox`, `neon_hud_hardware`, `apple_keynote_3d`, `kinetic_phone_glow`). |
+| `REEL_CINEMA_STYLE` | `ai_director` | `ai_director` (default) lets Gemini/Groq author 100% bespoke HTML5 + CSS3 + SVG + GSAP HyperFrames Reels per story; falls back automatically to `dynamic` (procedural composer) offline or on error. Set `dynamic` to force procedural mode. |
+| `ENABLE_AI_HYPERFRAMES_DIRECTOR` | `true` | Enable/disable AI-authored bespoke HyperFrames compositions (requires `STRICT_SOURCE_MODE=false` and `GEMINI_API_KEY` or `GROQ_API_KEY`). |
 | `HYPERFRAMES_QUALITY` | `standard` | HyperFrames capture quality (`draft`, `standard`, or `high`). |
 | `HYPERFRAMES_WORKERS` | auto | Explicit worker count (`1`–`8`) for HyperFrames rendering (CI defaults to `--low-memory-mode`). |
 | `HYPERFRAMES_STUDIO_DIR` | `hyperframes_studio` | Override path to the Node.js HyperFrames studio directory. |
